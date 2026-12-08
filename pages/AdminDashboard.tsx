@@ -235,6 +235,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
       fetchData();
   }, [activeTab]);
 
+  const resolveTripOperatorName = (trip: Trip): string => {
+    if (trip.operator_id && String(trip.operator_id).trim() !== '') {
+      const opIdClean = String(trip.operator_id).trim().toLowerCase();
+      const byId = operatorsList.find(op =>
+        (op.id && String(op.id).trim().toLowerCase() === opIdClean) ||
+        (op.username && op.username.trim().toLowerCase() === opIdClean) ||
+        (op.name && op.name.trim().toLowerCase() === opIdClean)
+      );
+      if (byId) return byId.name;
+    }
+    if (trip.plate) {
+      const cleanPlate = trip.plate.trim().toLowerCase();
+      const byPlate = operatorsList.find(op => op.plate && op.plate.trim().toLowerCase() === cleanPlate);
+      if (byPlate) return byPlate.name;
+    }
+    return 'Sin Asignar';
+  };
+
   // --- SINCRONIZACIÓN EN TIEMPO REAL DEL MONITOR ---
   useEffect(() => {
     if (selectedTripForMonitor) {
@@ -352,6 +370,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
           };
 
           if (editingOperatorId) {
+              const previousOp = operatorsList.find(op => op.id === editingOperatorId);
+              if (previousOp?.plate && previousOp.plate !== 'N/A' && previousOp.plate !== payload.plate) {
+                  // Respalda viajes históricos sin operator_id que pertenecían a la placa anterior de este operador
+                  await supabase
+                      .from('viajes')
+                      .update({ operator_id: editingOperatorId })
+                      .eq('plate', previousOp.plate)
+                      .is('operator_id', null);
+              }
+
               const { error } = await supabase.from('operadores')
                   .update(payload)
                   .eq('id', editingOperatorId);
@@ -478,13 +506,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
             destinationAddress: '',
             currentStageIndex: 0, 
             status: 'PENDING' as const,
-            client: '',
-            origin: '',
             date: new Date().toISOString().split('T')[0],
-            appointment: '',
-            instructions: '',
-            instructions_pdf_url: '',
-            tripNumber: ''
+            appointment: ''
         }
       ]
     }));
@@ -767,7 +790,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
         yPos += 8;
 
         const generalInfo = [
-            ["Operador:", operatorsList.find(op => op.plate === trip.plate)?.name || "Sin Asignar"],
+            ["Operador:", resolveTripOperatorName(trip)],
             ["Cliente:", trip.client],
             ["Proyecto:", trip.project],
             ["Origen:", trip.origin],
@@ -819,12 +842,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                  destData.push(["Indicaciones:", trip.instructions || "Sin indicaciones"]);
                  destData.push(["PDF Adjunto:", trip.indicaciones_pdf_url ? "SÍ" : "NO"]);
              } else {
-                 destData.push(["No. Viaje / Ref:", dest.tripNumber || "N/A"]);
-                 destData.push(["Cliente:", dest.client || "N/A"]);
-                 destData.push(["Origen:", dest.origin || "N/A"]);
-                 destData.push(["Cita:", `${dest.date || ''} ${dest.appointment || ''}`]);
-                 destData.push(["Indicaciones:", dest.instructions || "N/A"]);
-                 destData.push(["PDF:", dest.instructions_pdf_url ? "SÍ" : "NO"]);
+                 destData.push(["Cita Destino:", `${dest.date || ''} ${dest.appointment || ''}`.trim() || "No especificada"]);
+                 if (dest.tripNumber) destData.push(["No. Viaje / Ref:", dest.tripNumber]);
+                 if (dest.client) destData.push(["Cliente:", dest.client]);
+                 if (dest.origin) destData.push(["Origen:", dest.origin]);
+                 if (dest.instructions) destData.push(["Indicaciones:", dest.instructions]);
+                 if (dest.instructions_pdf_url) destData.push(["PDF:", "SÍ"]);
              }
 
              autoTable(doc, {
@@ -850,7 +873,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
         yPos += 8;
 
         const totalDistance = (trip.odometerStart && trip.odometerEnd) ? (trip.odometerEnd - trip.odometerStart) : null;
-        const operatorName = operatorsList.find(op => op.plate === trip.plate)?.name || 'Sin Asignar';
+        const operatorName = resolveTripOperatorName(trip);
         const unitEco = unitsList.find(u => u.plate === trip.plate)?.eco || trip.plate;
 
         autoTable(doc, {
@@ -983,6 +1006,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
   };
 
   const handleEditTrip = (trip: Trip) => {
+    const resolvedOperatorId =
+      (trip.operator_id && String(trip.operator_id).trim() !== '' ? trip.operator_id : '') ||
+      operatorsList.find(op => op.plate && trip.plate && op.plate.trim().toLowerCase() === trip.plate.trim().toLowerCase())?.id ||
+      '';
+
     setNewTrip({
       code: trip.code,
       client: trip.client,
@@ -997,7 +1025,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
       instructions: trip.instructions || '',
       indicaciones_pdf_url: trip.indicaciones_pdf_url || '',
       plate: trip.plate,
-      operator_id: trip.operator_id || '',
+      operator_id: resolvedOperatorId,
       gastosDepositados: trip.gastosDepositados ? trip.gastosDepositados.toString() : '',
       combustibleAsignado: trip.combustibleAsignado ? trip.combustibleAsignado.toString() : '',
       precioPorLitro: trip.precioPorLitro ? trip.precioPorLitro.toString() : '',
@@ -1142,6 +1170,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
             if (error) {
                 console.error("Error updating trip in Supabase:", error);
                 throw error;
+            }
+
+            const existingTrip = trips.find(t => t.id === editingTripId);
+            if (existingTrip) {
+                onUpdateTrip({
+                    ...existingTrip,
+                    code: finalCode,
+                    origin: newTrip.origin,
+                    originAddress: newTrip.originAddress || '',
+                    originMapsLink: newTrip.originMapsLink || '',
+                    destination: newTrip.destinations[0]?.name || 'Varias Paradas',
+                    client: newTrip.client,
+                    project: newTrip.project,
+                    appointment: newTrip.appointment,
+                    plate: newTrip.plate,
+                    operator_id: newTrip.operator_id,
+                    destinations: newTrip.destinations,
+                    instructions: newTrip.instructions,
+                    indicaciones_pdf_url: newTrip.indicaciones_pdf_url || '',
+                    date: newTrip.scheduledDate,
+                    odometerStart: startOdometer || undefined,
+                    gastosDepositados: newTrip.gastosDepositados ? parseFloat(newTrip.gastosDepositados) : undefined,
+                    combustibleAsignado: newTrip.combustibleAsignado ? parseFloat(newTrip.combustibleAsignado) : undefined,
+                    precioPorLitro: newTrip.precioPorLitro ? parseFloat(newTrip.precioPorLitro) : undefined,
+                    costoTotalCombustible: (newTrip.combustibleAsignado && newTrip.precioPorLitro) ? (parseFloat(newTrip.combustibleAsignado) * parseFloat(newTrip.precioPorLitro)) : undefined,
+                    kmEstimados: newTrip.kmEstimados ? parseFloat(newTrip.kmEstimados) : undefined,
+                    folioCliente: newTrip.folioCliente || '',
+                    clienteDescarga: newTrip.clienteDescarga || '',
+                    linea: newTrip.linea || 'TBS',
+                    casetasIave: newTrip.casetasIave ? parseFloat(newTrip.casetasIave) : 0,
+                    rendimientoEsperado: newTrip.rendimientoEsperado ? parseFloat(newTrip.rendimientoEsperado) : undefined,
+                    observaciones: newTrip.observaciones || ''
+                });
             }
             
             alert(`✅ Viaje actualizado correctamente.`);
@@ -1293,7 +1354,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
 
   const filteredTrips = trips.filter(trip => {
     const unitEco = unitsList.find(u => u.plate === trip.plate)?.eco || '';
-    const operatorName = operatorsList.find(op => op.plate === trip.plate)?.name || '';
+    const operatorName = resolveTripOperatorName(trip);
     
     const matchesSearch = trip.client.toLowerCase().includes(filterText.toLowerCase()) ||
       trip.project.toLowerCase().includes(filterText.toLowerCase()) ||
@@ -1366,19 +1427,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
     return { start: '', end: '', label: 'Todos' };
   })();
 
-  const resolveTripOperatorName = (trip: Trip): string => {
-    if (trip.operator_id) {
-      const byId = operatorsList.find(op => op.id === trip.operator_id || op.username === trip.operator_id);
-      if (byId) return byId.name;
-    }
-    if (trip.plate) {
-      const cleanPlate = trip.plate.trim().toLowerCase();
-      const byPlate = operatorsList.find(op => op.plate && op.plate.trim().toLowerCase() === cleanPlate);
-      if (byPlate) return byPlate.name;
-    }
-    return 'Sin asignar';
-  };
-
   const dbAvailableYears: number[] = Array.from(
     new Set<number>([
       new Date().getFullYear(),
@@ -1400,7 +1448,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
   const dbUniqueOperators: string[] = Array.from(
     new Set<string>([
       ...operatorsList.filter(op => op.role !== 'ADMIN').map(op => op.name.trim()).filter(Boolean),
-      ...trips.map(t => resolveTripOperatorName(t)).filter(name => name && name !== 'Sin asignar')
+      ...trips.map(t => resolveTripOperatorName(t)).filter(name => name && name.toLowerCase() !== 'sin asignar')
     ])
   ).sort((a, b) => a.localeCompare(b));
 
@@ -2091,49 +2139,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                             </button>
                           )}
 
-                          {idx > 0 && (
-                            <div className="mb-4 pb-4 border-b border-gray-100 bg-blue-50/50 p-3 rounded-lg">
-                                <h5 className="text-[10px] font-bold text-blue-600 uppercase mb-3 flex items-center"><Share2 className="h-3 w-3 mr-1"/> Detalles de Logística - Destino #{idx + 1}</h5>
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                    <div>
-                                        <label className="text-[10px] font-bold text-slate-500 uppercase mb-1 block">Número de Viaje</label>
-                                        <div className="relative"><Hash className="absolute left-2 top-2 h-4 w-4 text-gray-400"/><input type="text" className={`${inputStyle} py-2 pl-8 text-xs`} placeholder="Ej. REM-9988" value={dest.tripNumber || ''} onChange={e => updateDestination(dest.id, 'tripNumber', e.target.value)} /></div>
-                                    </div>
-                                    <div>
-                                        <label className="text-[10px] font-bold text-slate-500 uppercase mb-1 block">Cliente</label>
-                                        <div className="relative"><Building2 className="absolute left-2 top-2 h-4 w-4 text-gray-400"/><input type="text" className={`${inputStyle} py-2 pl-8 text-xs`} placeholder="Ej. DHL" value={(dest as any).client || ''} onChange={e => updateDestination(dest.id, 'client', e.target.value)} /></div>
-                                    </div>
-                                    <div>
-                                        <label className="text-[10px] font-bold text-slate-500 uppercase mb-1 block">Lugar de Carga (Origen)</label>
-                                        <div className="relative"><MapPin className="absolute left-2 top-2 h-4 w-4 text-gray-400"/><input type="text" className={`${inputStyle} py-2 pl-8 text-xs`} placeholder="Ej. Almacén Central" value={(dest as any).origin || ''} onChange={e => updateDestination(dest.id, 'origin', e.target.value)} /></div>
-                                    </div>
-                                    <div>
-                                        <label className="text-[10px] font-bold text-slate-500 uppercase mb-1 block">Fecha Carga</label>
-                                        <input type="date" className={`${inputStyle} py-2 text-xs`} value={(dest as any).date || ''} onChange={e => updateDestination(dest.id, 'date', e.target.value)} />
-                                    </div>
-                                    <div>
-                                        <label className="text-[10px] font-bold text-slate-500 uppercase mb-1 block">Hora Cita</label>
-                                        <input type="time" className={`${inputStyle} py-2 text-xs`} value={(dest as any).appointment || ''} onChange={e => updateDestination(dest.id, 'appointment', e.target.value)} />
-                                    </div>
-                                    <div className="md:col-span-2">
-                                        <label className="text-[10px] font-bold text-slate-500 uppercase mb-1 block">Indicaciones Específicas</label>
-                                        <div className="flex gap-2">
-                                          <div className="relative flex-grow">
-                                            <MessageSquare className="absolute left-2 top-2 h-4 w-4 text-gray-400"/>
-                                            <input type="text" className={`${inputStyle} py-2 pl-8 text-xs`} placeholder="Ej. Contactar a seguridad en puerta 2" value={dest.instructions || ''} onChange={e => updateDestination(dest.id, 'instructions', e.target.value)} />
-                                          </div>
-                                          <label className="shrink-0 bg-white border border-blue-200 p-2 rounded-lg cursor-pointer hover:bg-blue-50 transition-colors flex items-center justify-center shadow-sm">
-                                            <Paperclip className={`h-4 w-4 ${dest.instructions_pdf_url ? 'text-green-600' : 'text-slate-400'}`} />
-                                            <input type="file" accept="application/pdf" className="hidden" onChange={(e) => handlePdfUpload(e, dest.id)} />
-                                          </label>
-                                        </div>
-                                        {uploadingPdfId === dest.id && <p className="text-[10px] text-blue-600 font-bold mt-1 animate-pulse">Subiendo PDF...</p>}
-                                        {dest.instructions_pdf_url && <p className="text-[10px] text-green-600 font-bold mt-1 flex items-center"><Check className="h-3 w-3 mr-1" /> PDF de parada adjuntado</p>}
-                                    </div>
-                                </div>
-                            </div>
-                          )}
-                          
                           <div className="space-y-3 ml-2">
                               <div>
                                   <label className="text-[10px] font-black text-slate-400 uppercase mb-1 block">PARADA #{idx+1}: DESTINO (NOMBRE)</label>
@@ -2396,7 +2401,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                                             </div>
                                             <div>
                                                 <div className="text-sm font-bold text-slate-700">{unitsList.find(u => u.plate === trip.plate)?.eco || trip.plate}</div>
-                                                <div className="text-xs text-blue-600 font-bold">{operatorsList.find(op => op.plate === trip.plate)?.name || 'Sin Asignar'}</div>
+                                                <div className="text-xs text-blue-600 font-bold">{resolveTripOperatorName(trip)}</div>
                                             </div>
                                         </div>
                                     </td>
@@ -2526,7 +2531,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
 
                         return (
                         <tr key={trip.id} className={`${rowColorClass} transition-colors cursor-pointer`} onClick={() => setSelectedTripForMonitor(trip)}>
-                          <td className="px-6 py-4 whitespace-nowrap"><div className="flex items-center"><div className="flex-shrink-0 h-10 w-10 bg-white/50 rounded-full flex items-center justify-center"><Truck className="h-6 w-6 text-slate-700" /></div><div className="ml-4"><div className="text-sm font-bold text-gray-900">{unitEco}</div><div className="text-xs text-blue-900 font-bold">{operatorsList.find(op => op.plate === trip.plate)?.name || 'Sin Asignar'}</div><div className="text-xs text-gray-700">{trip.code}</div></div></div></td>
+                          <td className="px-6 py-4 whitespace-nowrap"><div className="flex items-center"><div className="flex-shrink-0 h-10 w-10 bg-white/50 rounded-full flex items-center justify-center"><Truck className="h-6 w-6 text-slate-700" /></div><div className="ml-4"><div className="text-sm font-bold text-gray-900">{unitEco}</div><div className="text-xs text-blue-900 font-bold">{resolveTripOperatorName(trip)}</div><div className="text-xs text-gray-700">{trip.code}</div></div></div></td>
                           <td className="px-6 py-4 whitespace-nowrap">
                             <span className={`px-2.5 py-1 inline-flex text-xs leading-5 font-bold rounded-full border ${
                               trip.status === TripStatus.COMPLETED ? 'bg-slate-100 text-slate-800 border-slate-300' :
@@ -3876,7 +3881,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                     {(() => {
                         const monitorEvents = buildFullTripEventLog(
                             selectedTripForMonitor, 
-                            operatorsList.find(op => op.plate === selectedTripForMonitor.plate)?.name
+                            resolveTripOperatorName(selectedTripForMonitor)
                         );
                         if (!monitorEvents || monitorEvents.length === 0) return null;
 

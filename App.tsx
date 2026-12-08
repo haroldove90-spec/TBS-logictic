@@ -144,10 +144,17 @@ const App: React.FC = () => {
           .select('*')
           .order('created_at', { ascending: false });
         
-        // Si es operador, filtrar solo sus viajes por operator_id
+        // Helper: un viaje pertenece al operador por su operator_id (y solo por placa si es un registro antiguo sin operator_id)
+        const isTripForOperator = (t: { operator_id?: string | null; plate?: string | null }, opUser: User) => {
+            if (t.operator_id && String(t.operator_id).trim() !== '') {
+                return String(t.operator_id).trim() === String(opUser.id).trim();
+            }
+            const userPlate = (opUser as any).plate;
+            return Boolean(t.plate && userPlate && t.plate.trim().toLowerCase() === String(userPlate).trim().toLowerCase());
+        };
+
+        // Si es operador, consultar por operator_id (y placa solo como respaldo para históricos sin operator_id)
         if (user.role === 'OPERATOR') {
-            // Backward compatibility: If no operator_id was set yet, still fallback to plate string comparison
-            // But Supabase doesn't easily support dynamic OR conditions in a simple chaining. Let's just use operator_id.
             query = query.or(`operator_id.eq.${user.id},plate.eq.${(user as any).plate || 'none'}`);
         }
 
@@ -208,7 +215,10 @@ const App: React.FC = () => {
           }));
 
           const uniqueTrips = Array.from(new Map(mappedTrips.map(t => [t.id, t])).values());
-          setTrips(uniqueTrips);
+          const scopedTrips = user.role === 'OPERATOR'
+            ? uniqueTrips.filter(t => isTripForOperator(t, user))
+            : uniqueTrips;
+          setTrips(scopedTrips);
         }
       } catch (err: any) {
         if (retryCount < 2 && (err?.message?.includes('Failed to fetch') || err?.name === 'TypeError')) {
@@ -255,8 +265,13 @@ const App: React.FC = () => {
         if (payload.eventType === 'INSERT') {
             const newTripData = payload.new;
             
-            // FIX: Use `user` from hook scope, which is always current.
-            if (user && user.role === 'OPERATOR' && newTripData.plate === (user as any).plate && newTripData.status === TripStatus.PENDING_ACCEPTANCE) {
+            // Verificar pertenencia por operator_id primero (respaldo por placa solo si no tiene operator_id)
+            const assignedToMe = user && user.role === 'OPERATOR' && (
+                (newTripData.operator_id && String(newTripData.operator_id).trim() !== '')
+                    ? String(newTripData.operator_id).trim() === String(user.id).trim()
+                    : Boolean(newTripData.plate && (user as any).plate && newTripData.plate.trim().toLowerCase() === String((user as any).plate).trim().toLowerCase())
+            );
+            if (assignedToMe && newTripData.status === TripStatus.PENDING_ACCEPTANCE) {
                 
                 const mappedTrip: Trip = {
                     id: newTripData.id,
@@ -275,6 +290,7 @@ const App: React.FC = () => {
                     date: newTripData.scheduled_date || new Date(newTripData.created_at).toLocaleDateString('es-MX'), 
                     cargoType: 'General',
                     plate: newTripData.plate,
+                    operator_id: newTripData.operator_id,
                     currentStageIndex: newTripData.current_stage || 0,
                     hasIncident: false,
                     evidence: newTripData.evidence || [], 
@@ -580,7 +596,15 @@ const App: React.FC = () => {
         
         {currentView === View.DASHBOARD && (
           <Dashboard 
-            trips={user?.role === 'OPERATOR' ? trips.filter(t => t.plate === (user as any).plate) : trips} 
+            trips={user?.role === 'OPERATOR'
+              ? trips.filter(t => {
+                  if (t.operator_id && String(t.operator_id).trim() !== '') {
+                    return String(t.operator_id).trim() === String(user.id).trim();
+                  }
+                  const userPlate = (user as any).plate;
+                  return Boolean(t.plate && userPlate && t.plate.trim().toLowerCase() === String(userPlate).trim().toLowerCase());
+                })
+              : trips} 
             onSelectTrip={handleSelectTrip} 
             user={user} 
             onAcceptAndStart={handleAcceptNewTrip}

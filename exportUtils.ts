@@ -235,7 +235,7 @@ export const exportBitacorasExcel = (trips: Trip[], operators: Operator[], dateR
       ? t.destinations.map(d => d.name || d.destinationAddress).join(' -> ')
       : t.destination;
     
-    const opName = getOperatorName(t.operator_id, operators);
+    const opName = getOperatorName(t.operator_id, operators, t.plate);
     const unitEco = getUnitEco(t.plate, units);
     const tripEvents = buildFullTripEventLog(t, opName);
     const lastEvent = tripEvents.length > 0 ? tripEvents[tripEvents.length - 1] : null;
@@ -339,7 +339,7 @@ export const exportBitacorasPDF = (trips: Trip[], operators: Operator[], dateRan
       t.code,
       dateTime,
       t.client || 'N/A',
-      getOperatorName(t.operator_id, operators),
+      getOperatorName(t.operator_id, operators, t.plate),
       getUnitEco(t.plate, units),
       t.plate || 'N/A',
       `${t.origin} -> ${t.destinations && t.destinations.length > 0 ? t.destinations[0].name : t.destination}`,
@@ -387,7 +387,7 @@ export const exportHistoryExcel = (trips: Trip[], operators: Operator[], dateRan
     const extraCosts = getTripTotalExpenses(t);
     const combustible = Number(t.costoTotalCombustible || 0);
     const totalGeneral = combustible + extraCosts;
-    const opName = getOperatorName(t.operator_id, operators);
+    const opName = getOperatorName(t.operator_id, operators, t.plate);
     const unitEco = getUnitEco(t.plate, units);
     const tripEvents = buildFullTripEventLog(t, opName);
 
@@ -486,7 +486,7 @@ export const exportHistoryPDF = (trips: Trip[], operators: Operator[], dateRange
       t.code,
       t.created_at ? formatFullDateTime(t.created_at) : (t.date || 'N/A'),
       t.client || 'N/A',
-      getOperatorName(t.operator_id, operators),
+      getOperatorName(t.operator_id, operators, t.plate),
       getUnitEco(t.plate, units),
       t.plate || 'N/A',
       `${t.origin} -> ${t.destination}`,
@@ -732,7 +732,7 @@ export const extractFlatExpenses = (trips: Trip[], operators: Operator[], units:
 
   trips.forEach(t => {
     if (!t.extraCosts || !Array.isArray(t.extraCosts)) return;
-    const opName = getOperatorName(t.operator_id, operators);
+    const opName = getOperatorName(t.operator_id, operators, t.plate);
     const unitEco = getUnitEco(t.plate, units);
 
     t.extraCosts.forEach(record => {

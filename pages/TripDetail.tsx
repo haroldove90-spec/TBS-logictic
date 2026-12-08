@@ -117,12 +117,21 @@ export const TripDetail: React.FC<TripDetailProps> = ({ trip, onBack, onUpdateTr
     setIsGeneratingReport(true);
     try {
         let fetchedOperatorName = `Operador Unidad ${trip.plate}`;
-        if (trip.plate) {
+        if (trip.operator_id && String(trip.operator_id).trim() !== '') {
+            const { data: opById } = await supabase
+                .from('operadores')
+                .select('name')
+                .eq('id', trip.operator_id)
+                .maybeSingle();
+            if (opById && opById.name) {
+                fetchedOperatorName = opById.name;
+            }
+        } else if (trip.plate) {
             const { data: opData } = await supabase
                 .from('operadores')
                 .select('name')
                 .eq('plate', trip.plate)
-                .single();
+                .maybeSingle();
             if (opData && opData.name) {
                 fetchedOperatorName = opData.name;
             }
