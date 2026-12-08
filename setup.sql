@@ -396,3 +396,37 @@ INSERT INTO operadores (name, username, password, role, plate, status, unit_numb
 ('Operador Demo', 'operador', '123ope', 'OPERATOR', 'OP-DEMO', 'AVAILABLE', 'ECO-DEMO', 'LIC-12345')
 ON CONFLICT (username) DO UPDATE 
 SET password = EXCLUDED.password;
+
+-- 10. RESPALDO AUTOMÁTICO DE operator_id EN VIAJES HISTÓRICOS (COMPATIBLE CON UUID Y TEXT)
+DO $$
+DECLARE
+    op_col_type TEXT;
+BEGIN
+    SELECT data_type INTO op_col_type
+    FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'viajes'
+      AND column_name = 'operator_id';
+
+    IF op_col_type = 'uuid' THEN
+        EXECUTE '
+            UPDATE viajes v
+            SET operator_id = o.id
+            FROM operadores o
+            WHERE v.operator_id IS NULL
+              AND o.plate IS NOT NULL
+              AND v.plate IS NOT NULL
+              AND LOWER(TRIM(v.plate)) = LOWER(TRIM(o.plate))
+        ';
+    ELSIF op_col_type IS NOT NULL THEN
+        EXECUTE '
+            UPDATE viajes v
+            SET operator_id = o.id::text
+            FROM operadores o
+            WHERE (v.operator_id IS NULL OR TRIM(v.operator_id::text) = '''')
+              AND o.plate IS NOT NULL
+              AND v.plate IS NOT NULL
+              AND LOWER(TRIM(v.plate)) = LOWER(TRIM(o.plate))
+        ';
+    END IF;
+END $$;
