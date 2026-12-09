@@ -211,7 +211,8 @@ const App: React.FC = () => {
             linea: t.linea || 'TBS',
             casetasIave: t.casetas_iave ? Number(t.casetas_iave) : 0,
             rendimientoEsperado: t.rendimiento_esperado ? Number(t.rendimiento_esperado) : undefined,
-            observaciones: t.observaciones || ''
+            observaciones: t.observaciones || '',
+            fechaInicioRuta: t.fecha_inicio_ruta || ''
           }));
 
           const uniqueTrips = Array.from(new Map(mappedTrips.map(t => [t.id, t])).values());
@@ -310,7 +311,8 @@ const App: React.FC = () => {
                     linea: newTripData.linea || 'TBS',
                     casetasIave: newTripData.casetas_iave ? Number(newTripData.casetas_iave) : 0,
                     rendimientoEsperado: newTripData.rendimiento_esperado ? Number(newTripData.rendimiento_esperado) : undefined,
-                    observaciones: newTripData.observaciones || ''
+                    observaciones: newTripData.observaciones || '',
+                    fechaInicioRuta: newTripData.fecha_inicio_ruta || ''
                 };
 
                 setNewlyAssignedTrip(mappedTrip);

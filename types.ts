@@ -179,6 +179,7 @@ export interface Trip {
   casetasIave?: number;
   rendimientoEsperado?: number;
   observaciones?: string;
+  fechaInicioRuta?: string;
 }
 
 export interface ReportOption {

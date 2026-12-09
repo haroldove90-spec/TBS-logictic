@@ -19,6 +19,7 @@ import {
   exportExpensesPDF,
   exportMasterDatabaseExcel,
   exportMasterDatabasePDF,
+  exportTripAssignmentPDF,
   buildMasterDatabaseRows,
   MASTER_DB_COLUMNS,
   MASTER_DB_CURRENCY_COLS,
@@ -161,6 +162,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
 
   // Estado para registro de viaje
   const [editingTripId, setEditingTripId] = useState<string | null>(null);
+  const [lastCreatedTrip, setLastCreatedTrip] = useState<Trip | null>(null);
   const [newTrip, setNewTrip] = useState({
     code: '', 
     client: '',
@@ -170,6 +172,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
     originMapsLink: '',
     scheduledDate: new Date().toISOString().split('T')[0],
     appointment: '',
+    fechaInicioRuta: '',
     odometerStart: '',
     odometerAnterior: '',
     instructions: '',
@@ -1020,6 +1023,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
       originMapsLink: trip.originMapsLink || '',
       scheduledDate: trip.date || new Date().toISOString().split('T')[0],
       appointment: trip.appointment,
+      fechaInicioRuta: trip.fechaInicioRuta || '',
       odometerStart: trip.odometerStart ? trip.odometerStart.toString() : '',
       odometerAnterior: trip.odometerAnterior ? trip.odometerAnterior.toString() : '',
       instructions: trip.instructions || '',
@@ -1053,6 +1057,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
       originMapsLink: '', 
       scheduledDate: new Date().toISOString().split('T')[0],
       appointment: '', 
+      fechaInicioRuta: '',
       odometerStart: '',
       odometerAnterior: '',
       instructions: '', 
@@ -1137,7 +1142,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
         const finalCode = newTrip.code.trim() !== '' ? newTrip.code : `VIA-TLS-${Math.floor(Math.random() * 1000)}`;
 
         if (editingTripId) {
-            const { error } = await supabase.from('viajes').update({
+            const updatePayload: Record<string, any> = {
                  code: finalCode,
                  origin: newTrip.origin,
                  origin_address: newTrip.originAddress || '',
@@ -1152,6 +1157,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                  instructions: newTrip.instructions,
                  indicaciones_pdf_url: newTrip.indicaciones_pdf_url || null,
                  scheduled_date: newTrip.scheduledDate,
+                 fecha_inicio_ruta: newTrip.fechaInicioRuta || null,
                  odometer_start: startOdometer || null,
                  
                  gastos_depositados: newTrip.gastosDepositados ? parseFloat(newTrip.gastosDepositados) : null,
@@ -1165,7 +1171,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                  casetas_iave: newTrip.casetasIave ? parseFloat(newTrip.casetasIave) : 0,
                  rendimiento_esperado: newTrip.rendimientoEsperado ? parseFloat(newTrip.rendimientoEsperado) : null,
                  observaciones: newTrip.observaciones || null
-            }).eq('id', editingTripId);
+            };
+
+            let { error } = await supabase.from('viajes').update(updatePayload).eq('id', editingTripId);
+
+            // Respaldo seguro si aún no se ha ejecutado el ALTER TABLE para fecha_inicio_ruta en Supabase
+            if (error && error.message && error.message.toLowerCase().includes('fecha_inicio_ruta')) {
+                const { fecha_inicio_ruta: _omit, ...fallbackPayload } = updatePayload;
+                const retry = await supabase.from('viajes').update(fallbackPayload).eq('id', editingTripId);
+                error = retry.error;
+            }
 
             if (error) {
                 console.error("Error updating trip in Supabase:", error);
@@ -1174,7 +1189,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
 
             const existingTrip = trips.find(t => t.id === editingTripId);
             if (existingTrip) {
-                onUpdateTrip({
+                const updatedTripObj: Trip = {
                     ...existingTrip,
                     code: finalCode,
                     origin: newTrip.origin,
@@ -1184,6 +1199,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                     client: newTrip.client,
                     project: newTrip.project,
                     appointment: newTrip.appointment,
+                    fechaInicioRuta: newTrip.fechaInicioRuta || '',
                     plate: newTrip.plate,
                     operator_id: newTrip.operator_id,
                     destinations: newTrip.destinations,
@@ -1202,10 +1218,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                     casetasIave: newTrip.casetasIave ? parseFloat(newTrip.casetasIave) : 0,
                     rendimientoEsperado: newTrip.rendimientoEsperado ? parseFloat(newTrip.rendimientoEsperado) : undefined,
                     observaciones: newTrip.observaciones || ''
-                });
+                };
+                onUpdateTrip(updatedTripObj);
+                setLastCreatedTrip(updatedTripObj);
             }
             
-            alert(`✅ Viaje actualizado correctamente.`);
+            alert(`✅ Viaje actualizado correctamente. Ya puedes descargar su PDF de Asignación de Viaje.`);
         } else {
             const tripId = generateUUID();
             
@@ -1216,7 +1234,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                 `Cliente: ${newTrip.client} | Origen: ${newTrip.origin}`
             );
 
-            const { error } = await supabase.from('viajes').insert({
+            const insertPayload: Record<string, any> = {
                  id: tripId,
                  code: finalCode,
                  origin: newTrip.origin,
@@ -1234,6 +1252,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                  instructions: newTrip.instructions,
                  indicaciones_pdf_url: newTrip.indicaciones_pdf_url || null,
                  scheduled_date: newTrip.scheduledDate,
+                 fecha_inicio_ruta: newTrip.fechaInicioRuta || null,
                  odometer_start: startOdometer || null,
                  event_log: [creationEvent],
                  
@@ -1248,7 +1267,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                  casetas_iave: newTrip.casetasIave ? parseFloat(newTrip.casetasIave) : 0,
                  rendimiento_esperado: newTrip.rendimientoEsperado ? parseFloat(newTrip.rendimientoEsperado) : null,
                  observaciones: newTrip.observaciones || null
-            });
+            };
+
+            let { error } = await supabase.from('viajes').insert(insertPayload);
+
+            // Respaldo seguro si aún no se ha ejecutado el ALTER TABLE para fecha_inicio_ruta en Supabase
+            if (error && error.message && error.message.toLowerCase().includes('fecha_inicio_ruta')) {
+                const { fecha_inicio_ruta: _omit, ...fallbackPayload } = insertPayload;
+                const retry = await supabase.from('viajes').insert(fallbackPayload);
+                error = retry.error;
+            }
 
             if (error) {
                 console.error("Error creating trip in Supabase:", error);
@@ -1266,8 +1294,51 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                     metadata: { trip_id: tripId }
                 });
             }
+
+            const createdTripObj: Trip = {
+                id: tripId,
+                code: finalCode,
+                origin: newTrip.origin,
+                originAddress: newTrip.originAddress || '',
+                originMapsLink: newTrip.originMapsLink || '',
+                destination: newTrip.destinations[0]?.name || 'Varias Paradas',
+                destinations: newTrip.destinations,
+                client: newTrip.client,
+                project: newTrip.project,
+                appointment: newTrip.appointment,
+                fechaInicioRuta: newTrip.fechaInicioRuta || '',
+                instructions: newTrip.instructions,
+                indicaciones_pdf_url: newTrip.indicaciones_pdf_url || '',
+                status: TripStatus.PENDING_ACCEPTANCE,
+                date: newTrip.scheduledDate,
+                cargoType: 'General',
+                plate: newTrip.plate,
+                operator_id: newTrip.operator_id,
+                currentStageIndex: 0,
+                hasIncident: false,
+                evidence: [],
+                evidenceStatus: 'NONE',
+                locationHistory: [],
+                extraCosts: [],
+                event_log: [creationEvent],
+                stage_timestamps: {},
+                stage_dates: {},
+                odometerStart: startOdometer || undefined,
+                gastosDepositados: newTrip.gastosDepositados ? parseFloat(newTrip.gastosDepositados) : undefined,
+                combustibleAsignado: newTrip.combustibleAsignado ? parseFloat(newTrip.combustibleAsignado) : undefined,
+                precioPorLitro: newTrip.precioPorLitro ? parseFloat(newTrip.precioPorLitro) : undefined,
+                costoTotalCombustible: (newTrip.combustibleAsignado && newTrip.precioPorLitro) ? (parseFloat(newTrip.combustibleAsignado) * parseFloat(newTrip.precioPorLitro)) : undefined,
+                kmEstimados: newTrip.kmEstimados ? parseFloat(newTrip.kmEstimados) : undefined,
+                folioCliente: newTrip.folioCliente || '',
+                clienteDescarga: newTrip.clienteDescarga || '',
+                linea: newTrip.linea || 'TBS',
+                casetasIave: newTrip.casetasIave ? parseFloat(newTrip.casetasIave) : 0,
+                rendimientoEsperado: newTrip.rendimientoEsperado ? parseFloat(newTrip.rendimientoEsperado) : undefined,
+                observaciones: newTrip.observaciones || ''
+            };
+            setLastCreatedTrip(createdTripObj);
             
-            alert(`✅ Viaje creado y notificado correctamente.`);
+            alert(`✅ Viaje creado y notificado correctamente. Ya puedes descargar el PDF de Asignación de Viaje desde el aviso superior o en la tabla.`);
         }
         
         setNewTrip({ 
@@ -1279,6 +1350,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
           originMapsLink: '', 
           scheduledDate: new Date().toISOString().split('T')[0],
           appointment: '', 
+          fechaInicioRuta: '',
           odometerStart: '',
           odometerAnterior: '',
           instructions: '', 
@@ -2116,6 +2188,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                             </div>
                         </div>
                       </div>
+                      <div className="md:col-span-2">
+                          <label className={labelStyle}>
+                              Fecha y Hora de Inicio de Ruta <span className="text-xs font-normal text-slate-400">(Opcional — aparece en el PDF de Asignación de Viaje)</span>
+                          </label>
+                          <div className="relative">
+                              <Clock className="absolute left-3 top-3 h-5 w-5 text-gray-400 pointer-events-none" />
+                              <input
+                                  type="datetime-local"
+                                  className={`${inputStyle} pl-10`}
+                                  value={newTrip.fechaInicioRuta}
+                                  onChange={e => setNewTrip({ ...newTrip, fechaInicioRuta: e.target.value })}
+                              />
+                          </div>
+                      </div>
                   </div>
 
                   <div className="space-y-4 pt-4 border-t border-gray-100">
@@ -2422,6 +2508,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                                                 <Trash2 className="h-4 w-4" />
                                             </button>
                                             <button 
+                                                onClick={(e) => { e.stopPropagation(); exportTripAssignmentPDF(trip, operatorsList, unitsList); }}
+                                                className="inline-flex items-center px-3 py-2 border border-transparent shadow-sm text-xs font-bold rounded-lg text-white bg-cyan-700 hover:bg-cyan-800 focus:outline-none active:scale-95 transition-all"
+                                                title="Descargar formato Asignación de Viaje (PDF)"
+                                            >
+                                                <FileText className="h-4 w-4 mr-1.5" />
+                                                Asignación (PDF)
+                                            </button>
+                                            <button 
                                                 onClick={() => generateOrderPDF(trip)}
                                                 disabled={isGeneratingPdf}
                                                 className="inline-flex items-center px-4 py-2 border border-transparent shadow-sm text-xs font-bold rounded-lg text-white bg-blue-600 hover:bg-blue-700 focus:outline-none active:scale-95 transition-all"
@@ -2442,6 +2536,43 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
 
       {activeTab === 'MONITOR' && (
           <>
+            {/* Banner inmediato tras registrar o actualizar un viaje para descargar su PDF de Asignación */}
+            {lastCreatedTrip && (
+              <div className="mb-4 bg-emerald-50 border-2 border-emerald-300 rounded-xl p-4 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 animate-in fade-in slide-in-from-top-2 duration-200">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 bg-emerald-600 text-white rounded-lg shrink-0">
+                    <CheckCircle2 className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-black text-emerald-900">
+                      Viaje {lastCreatedTrip.code} guardado correctamente
+                    </p>
+                    <p className="text-xs text-emerald-800">
+                      Cliente: <span className="font-bold">{lastCreatedTrip.client}</span> · Operador: <span className="font-bold">{resolveTripOperatorName(lastCreatedTrip)}</span>
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                  <button
+                    type="button"
+                    onClick={() => exportTripAssignmentPDF(lastCreatedTrip, operatorsList, unitsList)}
+                    className="inline-flex items-center gap-2 px-4 py-2 bg-cyan-800 hover:bg-cyan-900 text-white text-xs font-black rounded-lg shadow transition active:scale-95"
+                  >
+                    <Download className="h-4 w-4" />
+                    <span>Descargar PDF Asignación</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLastCreatedTrip(null)}
+                    className="p-2 text-emerald-700 hover:bg-emerald-100 rounded-lg transition"
+                    title="Cerrar aviso"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Barra de Filtro por Fechas */}
             {renderDateFilterToolbar(`Filtro: ${activeDateRange.label}${statusFilter !== 'ALL' ? ` | Estatus: ${statusFilter}` : ''} (${filteredTrips.length} de ${trips.length} bitácoras)`)}
 
@@ -2561,7 +2692,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                             ) : (<span className="text-xs text-gray-400">---</span>)}
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                            <div className="flex items-center justify-end space-x-3">
+                            <div className="flex items-center justify-end space-x-2">
+                              <button 
+                                onClick={(e) => { e.stopPropagation(); exportTripAssignmentPDF(trip, operatorsList, unitsList); }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-cyan-700 hover:bg-cyan-800 text-white text-xs font-bold rounded-lg shadow-sm transition-colors"
+                                title="Descargar formato Asignación de Viaje (PDF)"
+                              >
+                                <FileText className="h-3.5 w-3.5" />
+                                <span>PDF</span>
+                              </button>
                               <button 
                                 onClick={(e) => { e.stopPropagation(); handleEditTrip(trip); }}
                                 className="text-blue-500 hover:text-blue-700 hover:bg-blue-50 p-2 rounded-lg transition-colors"
@@ -3641,6 +3780,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                     </div>
                     
                     <div className="flex items-center space-x-2">
+                        <button
+                            type="button"
+                            onClick={() => exportTripAssignmentPDF(selectedTripForMonitor, operatorsList, unitsList)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-cyan-700 hover:bg-cyan-600 text-white text-xs font-bold rounded-full transition-colors"
+                            title="Descargar Asignación de Viaje (PDF)"
+                        >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>PDF Asignación</span>
+                        </button>
                         <button 
                             type="button"
                             onClick={() => handleShareEvidence(selectedTripForMonitor)} 

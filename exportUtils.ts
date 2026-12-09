@@ -1774,3 +1774,334 @@ export const exportMasterDatabasePDF = (
   doc.save(`TBS_Base_de_Datos_Maestra${cleanLabel}_${getFormattedTimestamp()}.pdf`);
 };
 
+// ==========================================
+// EXPORTACIÓN INDIVIDUAL: ASIGNACION DE VIAJE (PDF)
+// Formato corporativo solicitado por el cliente
+// ==========================================
+const formatDateYMDToDMY = (raw?: string): string => {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  const dtMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2})/);
+  if (dtMatch) {
+    return `${dtMatch[3]}/${dtMatch[2]}/${dtMatch[1]}  ${dtMatch[4]} hrs`;
+  }
+  const dMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (dMatch) {
+    return `${dMatch[3]}/${dMatch[2]}/${dMatch[1]}`;
+  }
+  return trimmed;
+};
+
+const formatCurrencyMXN = (amount: number): string => {
+  return `$ ${amount.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
+
+export const exportTripAssignmentPDF = (
+  trip: Trip,
+  operators: Operator[],
+  units: Unit[] = []
+) => {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'letter' });
+  const pageWidth = doc.internal.pageSize.getWidth(); // 279.4 mm
+  const pageHeight = doc.internal.pageSize.getHeight(); // 215.9 mm
+  const marginX = 14;
+
+  // Resolver Operador y Unidad (ECO)
+  const operatorName = getOperatorName(trip.operator_id, operators, trip.plate);
+  const unitEco = getUnitEco(trip.plate, units);
+  const matchedUnit = units.find(
+    u =>
+      (u.plate && trip.plate && u.plate.trim().toLowerCase() === trip.plate.trim().toLowerCase()) ||
+      (u.eco && trip.plate && u.eco.trim().toLowerCase() === trip.plate.trim().toLowerCase())
+  );
+
+  // Destino(s)
+  const destinationsList = Array.isArray(trip.destinations) && trip.destinations.length > 0
+    ? trip.destinations
+    : [];
+  let destinationsText = trip.destination || '—';
+  if (destinationsList.length === 1) {
+    const d = destinationsList[0];
+    const parts = [d.name, d.destinationAddress].filter(Boolean);
+    destinationsText = parts.join(' — ') || trip.destination || '—';
+  } else if (destinationsList.length > 1) {
+    destinationsText = destinationsList
+      .map((d, idx) => {
+        const parts = [d.name || `Parada #${idx + 1}`, d.destinationAddress].filter(Boolean);
+        return `${idx + 1}. ${parts.join(' — ')}`;
+      })
+      .join('\n');
+  }
+
+  // Lugar de carga
+  const loadLocationText = [trip.origin, trip.originAddress].filter(Boolean).join(' — ') || '—';
+
+  // Fecha y hora de carga
+  const loadDateFormatted = formatDateYMDToDMY(trip.date);
+  const loadTimeText = trip.appointment && trip.appointment !== '00:00' ? `${trip.appointment} hrs` : '';
+  const loadDateTimeText = [loadDateFormatted, loadTimeText].filter(Boolean).join('  |  ') || 'Por definir';
+
+  // Fecha y hora de inicio de ruta (prioriza campo capturado; respaldo en etapa 0 si ya inició)
+  let routeStartText = '';
+  if (trip.fechaInicioRuta && trip.fechaInicioRuta.trim() !== '') {
+    routeStartText = formatDateYMDToDMY(trip.fechaInicioRuta);
+  } else {
+    const stage0 = getStageFormattedDate(trip, 0);
+    if (stage0 && stage0 !== 'Pendiente' && stage0 !== '---' && stage0 !== 'N/A') {
+      routeStartText = stage0;
+    }
+  }
+  if (!routeStartText) routeStartText = 'Por definir';
+
+  // Fecha y hora de entrega (de cada parada/destino)
+  const deliveryEntries = destinationsList
+    .map((d, idx) => {
+      const dDate = formatDateYMDToDMY(d.date);
+      const dTime = d.appointment && d.appointment !== '00:00' ? `${d.appointment} hrs` : '';
+      const combined = [dDate, dTime].filter(Boolean).join('  ');
+      if (!combined) return null;
+      return destinationsList.length > 1
+        ? `Parada #${idx + 1} (${d.name || 'Destino'}): ${combined}`
+        : combined;
+    })
+    .filter(Boolean) as string[];
+  const deliveryDateTimeText = deliveryEntries.length > 0 ? deliveryEntries.join('\n') : 'Por definir';
+
+  // Combustible (Litros, Total $, Rendimiento)
+  const fuelLiters = Number(trip.combustibleAsignado) || 0;
+  const fuelPrice = Number(trip.precioPorLitro) || 0;
+  const fuelTotal =
+    Number(trip.costoTotalCombustible) > 0
+      ? Number(trip.costoTotalCombustible)
+      : fuelLiters > 0 && fuelPrice > 0
+      ? fuelLiters * fuelPrice
+      : 0;
+  const expectedYield =
+    trip.rendimientoEsperado && Number(trip.rendimientoEsperado) > 0
+      ? Number(trip.rendimientoEsperado)
+      : matchedUnit?.expected_yield && Number(matchedUnit.expected_yield) > 0
+      ? Number(matchedUnit.expected_yield)
+      : 0;
+
+  const fuelLitersText =
+    fuelLiters > 0
+      ? `${fuelLiters.toLocaleString('es-MX', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} L`
+      : '—';
+  const fuelTotalText =
+    fuelTotal > 0
+      ? fuelPrice > 0
+        ? `${formatCurrencyMXN(fuelTotal)}\n(${formatCurrencyMXN(fuelPrice)} / L)`
+        : formatCurrencyMXN(fuelTotal)
+      : '—';
+  const yieldText = expectedYield > 0 ? `RENDIMIENTO\n${expectedYield} km/L` : 'RENDIMIENTO\n—';
+
+  // Gastos asignados
+  const assignedExpenses = Number(trip.gastosDepositados) || 0;
+  const iaveAmount = Number(trip.casetasIave) || 0;
+  const expensesParts: string[] = [];
+  if (assignedExpenses > 0) {
+    expensesParts.push(formatCurrencyMXN(assignedExpenses));
+  }
+  if (iaveAmount > 0) {
+    expensesParts.push(`Casetas IAVE: ${formatCurrencyMXN(iaveAmount)}`);
+  }
+  const assignedExpensesText = expensesParts.length > 0 ? expensesParts.join('   |   ') : '—';
+
+  // Observaciones + indicaciones
+  const obsParts: string[] = [];
+  if (trip.observaciones && trip.observaciones.trim() !== '') {
+    obsParts.push(trip.observaciones.trim());
+  }
+  if (
+    trip.instructions &&
+    trip.instructions.trim() !== '' &&
+    trip.instructions.trim() !== (trip.observaciones || '').trim()
+  ) {
+    obsParts.push(`Indicaciones: ${trip.instructions.trim()}`);
+  }
+  const observationsText = obsParts.length > 0 ? obsParts.join('\n') : '—';
+
+  // Encabezado institucional sutil arriba del formato
+  const generatedAt = formatFullDateTime(Date.now());
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(17, 78, 115);
+  doc.text('TBS LOGISTICS SERVICES', marginX, 13);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(71, 85, 105);
+  const metaRight = [
+    `FOLIO: ${trip.code || 'S/N'}`,
+    trip.folioCliente ? `FOLIO CLIENTE: ${trip.folioCliente}` : '',
+    trip.plate ? `PLACAS: ${trip.plate}` : '',
+    `EMISIÓN: ${generatedAt}`
+  ]
+    .filter(Boolean)
+    .join('   |   ');
+  doc.text(metaRight, pageWidth - marginX, 13, { align: 'right' });
+
+  // Cuadrícula de 6 columnas (suma = 251 mm, centrada en Letter Landscape 279.4 mm)
+  const labelStyle = {
+    halign: 'center' as const,
+    valign: 'middle' as const,
+    fontStyle: 'bold' as const,
+    textColor: [15, 23, 42] as [number, number, number],
+    fillColor: [255, 255, 255] as [number, number, number]
+  };
+  const valueStyle = {
+    halign: 'left' as const,
+    valign: 'middle' as const,
+    fontStyle: 'normal' as const,
+    textColor: [15, 23, 42] as [number, number, number],
+    fillColor: [255, 255, 255] as [number, number, number]
+  };
+
+  autoTable(doc, {
+    startY: 17,
+    margin: { left: marginX, right: marginX, bottom: 18 },
+    theme: 'grid',
+    styles: {
+      font: 'helvetica',
+      fontSize: 9.5,
+      cellPadding: { top: 3.6, right: 4, bottom: 3.6, left: 4 },
+      lineColor: [0, 0, 0],
+      lineWidth: 0.28,
+      textColor: [15, 23, 42],
+      overflow: 'linebreak',
+      valign: 'middle'
+    },
+    columnStyles: {
+      0: { cellWidth: 74 },
+      1: { cellWidth: 62 },
+      2: { cellWidth: 23 },
+      3: { cellWidth: 36 },
+      4: { cellWidth: 28 },
+      5: { cellWidth: 28 }
+    },
+    body: [
+      // Encabezado principal azul oscuro
+      [
+        {
+          content: 'ASIGNACION DE VIAJE',
+          colSpan: 6,
+          styles: {
+            fillColor: [17, 78, 115],
+            textColor: [255, 255, 255],
+            fontStyle: 'bold',
+            fontSize: 13.5,
+            halign: 'center',
+            valign: 'middle',
+            cellPadding: { top: 4.5, bottom: 4.5, left: 4, right: 4 }
+          }
+        }
+      ],
+      // Fila 1: OPERADOR | [valor] | ECO | [valor]
+      [
+        { content: 'OPERADOR', styles: labelStyle },
+        { content: operatorName, colSpan: 3, styles: { ...valueStyle, fontStyle: 'bold' } },
+        { content: 'ECO', styles: labelStyle },
+        { content: unitEco, styles: { ...valueStyle, halign: 'center', fontStyle: 'bold' } }
+      ],
+      // Fila 2: CLIENTE | [valor] | PROYECTO | [valor]
+      [
+        { content: 'CLIENTE', styles: labelStyle },
+        { content: trip.client || '—', styles: valueStyle },
+        { content: 'PROYECTO', styles: labelStyle },
+        { content: trip.project || '—', colSpan: 3, styles: valueStyle }
+      ],
+      // Fila 3: DESTINO (S)
+      [
+        { content: 'DESTINO (S)', styles: labelStyle },
+        { content: destinationsText, colSpan: 5, styles: valueStyle }
+      ],
+      // Fila 4: LUGAR DE CARGA
+      [
+        { content: 'LUGAR DE CARGA', styles: labelStyle },
+        { content: loadLocationText, colSpan: 5, styles: valueStyle }
+      ],
+      // Fila 5: FECHA Y HORA DE CARGA
+      [
+        { content: 'FECHA Y HORA DE CARGA', styles: labelStyle },
+        { content: loadDateTimeText, colSpan: 5, styles: valueStyle }
+      ],
+      // Fila 6: FECHA Y HORA DE INICIO DE RUTA
+      [
+        { content: 'FECHA Y HORA DE INICIO DE RUTA', styles: labelStyle },
+        { content: routeStartText, colSpan: 5, styles: valueStyle }
+      ],
+      // Fila 7: FECHA Y HORA DE ENTREGA
+      [
+        { content: 'FECHA Y HORA DE ENTREGA', styles: labelStyle },
+        { content: deliveryDateTimeText, colSpan: 5, styles: valueStyle }
+      ],
+      // Separador gris: GASTOS
+      [
+        {
+          content: 'GASTOS',
+          colSpan: 6,
+          styles: {
+            fillColor: [217, 217, 217],
+            textColor: [0, 0, 0],
+            fontStyle: 'bold',
+            fontSize: 10.5,
+            halign: 'center',
+            valign: 'middle',
+            cellPadding: { top: 3.5, bottom: 3.5, left: 4, right: 4 }
+          }
+        }
+      ],
+      // Fila 8: COMBUSTIBLE | LITROS | TOTAL EN $ | RENDIMIENTO
+      [
+        { content: 'COMBUSTIBLE', styles: labelStyle },
+        { content: fuelLitersText, styles: { ...valueStyle, halign: 'center', fontStyle: 'bold' } },
+        { content: fuelTotalText, colSpan: 3, styles: { ...valueStyle, halign: 'center', fontStyle: 'bold' } },
+        { content: yieldText, styles: { ...labelStyle, fontSize: 8.5 } }
+      ],
+      // Fila 9: GASTOS ASIGNADOS
+      [
+        { content: 'GASTOS ASIGNADOS', styles: labelStyle },
+        { content: assignedExpensesText, colSpan: 5, styles: { ...valueStyle, fontStyle: 'bold' } }
+      ],
+      // Fila 10: OBSERVACIONES
+      [
+        { content: 'OBSERVACIONES', styles: labelStyle },
+        { content: observationsText, colSpan: 5, styles: { ...valueStyle, minCellHeight: 16 } }
+      ]
+    ]
+  });
+
+  // Sección de firmas al pie si hay espacio disponible en la página
+  const finalY = (doc as any).lastAutoTable?.finalY || 160;
+  if (finalY + 28 < pageHeight) {
+    const signY = Math.min(finalY + 24, pageHeight - 18);
+    doc.setDrawColor(100, 116, 139);
+    doc.setLineWidth(0.3);
+    // Firma izquierda: Torre de Control / Despacho
+    doc.line(38, signY, 118, signY);
+    // Firma derecha: Operador
+    doc.line(pageWidth - 118, signY, pageWidth - 38, signY);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(30, 41, 59);
+    doc.text('AUTORIZÓ (TORRE DE CONTROL)', 78, signY + 4.5, { align: 'center' });
+    doc.text(`RECIBIÓ OPERADOR: ${operatorName.toUpperCase()}`, pageWidth - 78, signY + 4.5, { align: 'center' });
+  }
+
+  // Pie de página discreto
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text(
+    `TBS Logistics Services — Asignación de Viaje ${trip.code || ''}  |  Generado el ${generatedAt}`,
+    pageWidth / 2,
+    pageHeight - 6,
+    { align: 'center' }
+  );
+
+  const safeCode = (trip.code || trip.id || 'Viaje').replace(/[^a-zA-Z0-9_-]/g, '_');
+  doc.save(`Asignacion_Viaje_${safeCode}_${getFormattedTimestamp()}.pdf`);
+};
+
+

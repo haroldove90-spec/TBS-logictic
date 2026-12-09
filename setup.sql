@@ -102,7 +102,8 @@ CREATE TABLE IF NOT EXISTS viajes (
     linea TEXT DEFAULT 'TBS',
     casetas_iave NUMERIC DEFAULT 0,
     rendimiento_esperado NUMERIC,
-    observaciones TEXT
+    observaciones TEXT,
+    fecha_inicio_ruta TEXT
 );
 
 -- Asegurar que todas las columnas de 'viajes' existan si la tabla ya existía previamente
@@ -194,6 +195,9 @@ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'viajes' AND column_name = 'observaciones') THEN
         ALTER TABLE viajes ADD COLUMN observaciones TEXT;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'viajes' AND column_name = 'fecha_inicio_ruta') THEN
+        ALTER TABLE viajes ADD COLUMN fecha_inicio_ruta TEXT;
     END IF;
 END $$;
 
