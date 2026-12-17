@@ -177,6 +177,10 @@ export interface Trip {
   clienteDescarga?: string;
   linea?: string;
   casetasIave?: number;
+  gastoAlimentos?: number;
+  gastoCasetasEfectivo?: number;
+  gastoManiobras?: number;
+  gastoOtros?: number;
   rendimientoEsperado?: number;
   observaciones?: string;
   fechaInicioRuta?: string;

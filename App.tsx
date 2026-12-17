@@ -210,6 +210,10 @@ const App: React.FC = () => {
             clienteDescarga: t.cliente_descarga || '',
             linea: t.linea || 'TBS',
             casetasIave: t.casetas_iave ? Number(t.casetas_iave) : 0,
+            gastoAlimentos: t.gasto_alimentos ? Number(t.gasto_alimentos) : 0,
+            gastoCasetasEfectivo: t.gasto_casetas_efectivo ? Number(t.gasto_casetas_efectivo) : 0,
+            gastoManiobras: t.gasto_maniobras ? Number(t.gasto_maniobras) : 0,
+            gastoOtros: t.gasto_otros ? Number(t.gasto_otros) : 0,
             rendimientoEsperado: t.rendimiento_esperado ? Number(t.rendimiento_esperado) : undefined,
             observaciones: t.observaciones || '',
             fechaInicioRuta: t.fecha_inicio_ruta || ''
@@ -310,6 +314,10 @@ const App: React.FC = () => {
                     clienteDescarga: newTripData.cliente_descarga || '',
                     linea: newTripData.linea || 'TBS',
                     casetasIave: newTripData.casetas_iave ? Number(newTripData.casetas_iave) : 0,
+                    gastoAlimentos: newTripData.gasto_alimentos ? Number(newTripData.gasto_alimentos) : 0,
+                    gastoCasetasEfectivo: newTripData.gasto_casetas_efectivo ? Number(newTripData.gasto_casetas_efectivo) : 0,
+                    gastoManiobras: newTripData.gasto_maniobras ? Number(newTripData.gasto_maniobras) : 0,
+                    gastoOtros: newTripData.gasto_otros ? Number(newTripData.gasto_otros) : 0,
                     rendimientoEsperado: newTripData.rendimiento_esperado ? Number(newTripData.rendimiento_esperado) : undefined,
                     observaciones: newTripData.observaciones || '',
                     fechaInicioRuta: newTripData.fecha_inicio_ruta || ''

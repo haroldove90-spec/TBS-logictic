@@ -103,7 +103,11 @@ CREATE TABLE IF NOT EXISTS viajes (
     casetas_iave NUMERIC DEFAULT 0,
     rendimiento_esperado NUMERIC,
     observaciones TEXT,
-    fecha_inicio_ruta TEXT
+    fecha_inicio_ruta TEXT,
+    gasto_alimentos NUMERIC DEFAULT 0,
+    gasto_casetas_efectivo NUMERIC DEFAULT 0,
+    gasto_maniobras NUMERIC DEFAULT 0,
+    gasto_otros NUMERIC DEFAULT 0
 );
 
 -- Asegurar que todas las columnas de 'viajes' existan si la tabla ya existía previamente
@@ -198,6 +202,18 @@ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'viajes' AND column_name = 'fecha_inicio_ruta') THEN
         ALTER TABLE viajes ADD COLUMN fecha_inicio_ruta TEXT;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'viajes' AND column_name = 'gasto_alimentos') THEN
+        ALTER TABLE viajes ADD COLUMN gasto_alimentos NUMERIC DEFAULT 0;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'viajes' AND column_name = 'gasto_casetas_efectivo') THEN
+        ALTER TABLE viajes ADD COLUMN gasto_casetas_efectivo NUMERIC DEFAULT 0;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'viajes' AND column_name = 'gasto_maniobras') THEN
+        ALTER TABLE viajes ADD COLUMN gasto_maniobras NUMERIC DEFAULT 0;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'viajes' AND column_name = 'gasto_otros') THEN
+        ALTER TABLE viajes ADD COLUMN gasto_otros NUMERIC DEFAULT 0;
     END IF;
 END $$;
 

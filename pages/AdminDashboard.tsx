@@ -187,6 +187,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
     clienteDescarga: '',
     linea: 'TBS',
     casetasIave: '',
+    gastoAlimentos: '',
+    gastoCasetasEfectivo: '',
+    gastoManiobras: '',
+    gastoOtros: '',
     rendimientoEsperado: '',
     observaciones: '',
     destinations: [
@@ -510,7 +514,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
             currentStageIndex: 0, 
             status: 'PENDING' as const,
             date: new Date().toISOString().split('T')[0],
-            appointment: ''
+            appointment: '',
+            instructions: '',
+            instructions_pdf_url: ''
         }
       ]
     }));
@@ -529,6 +535,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
       ...prev,
       destinations: prev.destinations.map(d => d.id === id ? { ...d, [field]: value } : d)
     }));
+  };
+
+  const handleBreakdownExpenseChange = (
+    field: 'gastoCasetasEfectivo' | 'gastoAlimentos' | 'gastoManiobras' | 'gastoOtros',
+    value: string
+  ) => {
+    setNewTrip(prev => {
+      const next = { ...prev, [field]: value };
+      const sum =
+        (parseFloat(next.gastoCasetasEfectivo || '0') || 0) +
+        (parseFloat(next.gastoAlimentos || '0') || 0) +
+        (parseFloat(next.gastoManiobras || '0') || 0) +
+        (parseFloat(next.gastoOtros || '0') || 0);
+      return {
+        ...next,
+        gastosDepositados: sum > 0 ? String(Number(sum.toFixed(2))) : ''
+      };
+    });
   };
 
   const handleApproveEvidence = async (trip: Trip) => {
@@ -1038,6 +1062,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
       clienteDescarga: trip.clienteDescarga || '',
       linea: trip.linea || 'TBS',
       casetasIave: trip.casetasIave ? trip.casetasIave.toString() : '',
+      gastoAlimentos: trip.gastoAlimentos ? trip.gastoAlimentos.toString() : '',
+      gastoCasetasEfectivo: trip.gastoCasetasEfectivo ? trip.gastoCasetasEfectivo.toString() : '',
+      gastoManiobras: trip.gastoManiobras ? trip.gastoManiobras.toString() : '',
+      gastoOtros: trip.gastoOtros ? trip.gastoOtros.toString() : '',
       rendimientoEsperado: trip.rendimientoEsperado ? trip.rendimientoEsperado.toString() : '',
       observaciones: trip.observaciones || '',
       destinations: trip.destinations && trip.destinations.length > 0 ? trip.destinations : [{ id: Date.now().toString(), name: trip.destination, mapsLink: '', destinationAddress: '', date: '', appointment: '', currentStageIndex: 0, status: 'PENDING' as const, instructions: '', instructions_pdf_url: '', tripNumber: '' }]
@@ -1072,6 +1100,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
       clienteDescarga: '',
       linea: 'TBS',
       casetasIave: '',
+      gastoAlimentos: '',
+      gastoCasetasEfectivo: '',
+      gastoManiobras: '',
+      gastoOtros: '',
       rendimientoEsperado: '',
       observaciones: '',
       destinations: [{ id: Date.now().toString(), name: '', mapsLink: '', destinationAddress: '', currentStageIndex: 0, status: 'PENDING' as const, instructions: '', instructions_pdf_url: '', tripNumber: '' }]
@@ -1169,15 +1201,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                  cliente_descarga: newTrip.clienteDescarga || null,
                  linea: newTrip.linea || 'TBS',
                  casetas_iave: newTrip.casetasIave ? parseFloat(newTrip.casetasIave) : 0,
+                 gasto_alimentos: newTrip.gastoAlimentos ? parseFloat(newTrip.gastoAlimentos) : 0,
+                 gasto_casetas_efectivo: newTrip.gastoCasetasEfectivo ? parseFloat(newTrip.gastoCasetasEfectivo) : 0,
+                 gasto_maniobras: newTrip.gastoManiobras ? parseFloat(newTrip.gastoManiobras) : 0,
+                 gasto_otros: newTrip.gastoOtros ? parseFloat(newTrip.gastoOtros) : 0,
                  rendimiento_esperado: newTrip.rendimientoEsperado ? parseFloat(newTrip.rendimientoEsperado) : null,
                  observaciones: newTrip.observaciones || null
             };
 
             let { error } = await supabase.from('viajes').update(updatePayload).eq('id', editingTripId);
 
-            // Respaldo seguro si aún no se ha ejecutado el ALTER TABLE para fecha_inicio_ruta en Supabase
-            if (error && error.message && error.message.toLowerCase().includes('fecha_inicio_ruta')) {
-                const { fecha_inicio_ruta: _omit, ...fallbackPayload } = updatePayload;
+            // Respaldo seguro si aún no se han creado en Supabase las columnas opcionales nuevas
+            const optionalTripCols = ['fecha_inicio_ruta', 'gasto_alimentos', 'gasto_casetas_efectivo', 'gasto_maniobras', 'gasto_otros'];
+            if (error && error.message && optionalTripCols.some(col => error!.message.toLowerCase().includes(col))) {
+                const fallbackPayload = { ...updatePayload };
+                optionalTripCols.forEach(col => { delete fallbackPayload[col]; });
                 const retry = await supabase.from('viajes').update(fallbackPayload).eq('id', editingTripId);
                 error = retry.error;
             }
@@ -1216,6 +1254,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                     clienteDescarga: newTrip.clienteDescarga || '',
                     linea: newTrip.linea || 'TBS',
                     casetasIave: newTrip.casetasIave ? parseFloat(newTrip.casetasIave) : 0,
+                    gastoAlimentos: newTrip.gastoAlimentos ? parseFloat(newTrip.gastoAlimentos) : 0,
+                    gastoCasetasEfectivo: newTrip.gastoCasetasEfectivo ? parseFloat(newTrip.gastoCasetasEfectivo) : 0,
+                    gastoManiobras: newTrip.gastoManiobras ? parseFloat(newTrip.gastoManiobras) : 0,
+                    gastoOtros: newTrip.gastoOtros ? parseFloat(newTrip.gastoOtros) : 0,
                     rendimientoEsperado: newTrip.rendimientoEsperado ? parseFloat(newTrip.rendimientoEsperado) : undefined,
                     observaciones: newTrip.observaciones || ''
                 };
@@ -1265,15 +1307,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                  cliente_descarga: newTrip.clienteDescarga || null,
                  linea: newTrip.linea || 'TBS',
                  casetas_iave: newTrip.casetasIave ? parseFloat(newTrip.casetasIave) : 0,
+                 gasto_alimentos: newTrip.gastoAlimentos ? parseFloat(newTrip.gastoAlimentos) : 0,
+                 gasto_casetas_efectivo: newTrip.gastoCasetasEfectivo ? parseFloat(newTrip.gastoCasetasEfectivo) : 0,
+                 gasto_maniobras: newTrip.gastoManiobras ? parseFloat(newTrip.gastoManiobras) : 0,
+                 gasto_otros: newTrip.gastoOtros ? parseFloat(newTrip.gastoOtros) : 0,
                  rendimiento_esperado: newTrip.rendimientoEsperado ? parseFloat(newTrip.rendimientoEsperado) : null,
                  observaciones: newTrip.observaciones || null
             };
 
             let { error } = await supabase.from('viajes').insert(insertPayload);
 
-            // Respaldo seguro si aún no se ha ejecutado el ALTER TABLE para fecha_inicio_ruta en Supabase
-            if (error && error.message && error.message.toLowerCase().includes('fecha_inicio_ruta')) {
-                const { fecha_inicio_ruta: _omit, ...fallbackPayload } = insertPayload;
+            // Respaldo seguro si aún no se han creado en Supabase las columnas opcionales nuevas
+            const optionalTripCols = ['fecha_inicio_ruta', 'gasto_alimentos', 'gasto_casetas_efectivo', 'gasto_maniobras', 'gasto_otros'];
+            if (error && error.message && optionalTripCols.some(col => error!.message.toLowerCase().includes(col))) {
+                const fallbackPayload = { ...insertPayload };
+                optionalTripCols.forEach(col => { delete fallbackPayload[col]; });
                 const retry = await supabase.from('viajes').insert(fallbackPayload);
                 error = retry.error;
             }
@@ -1333,6 +1381,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                 clienteDescarga: newTrip.clienteDescarga || '',
                 linea: newTrip.linea || 'TBS',
                 casetasIave: newTrip.casetasIave ? parseFloat(newTrip.casetasIave) : 0,
+                gastoAlimentos: newTrip.gastoAlimentos ? parseFloat(newTrip.gastoAlimentos) : 0,
+                gastoCasetasEfectivo: newTrip.gastoCasetasEfectivo ? parseFloat(newTrip.gastoCasetasEfectivo) : 0,
+                gastoManiobras: newTrip.gastoManiobras ? parseFloat(newTrip.gastoManiobras) : 0,
+                gastoOtros: newTrip.gastoOtros ? parseFloat(newTrip.gastoOtros) : 0,
                 rendimientoEsperado: newTrip.rendimientoEsperado ? parseFloat(newTrip.rendimientoEsperado) : undefined,
                 observaciones: newTrip.observaciones || ''
             };
@@ -1365,6 +1417,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
           clienteDescarga: '',
           linea: 'TBS',
           casetasIave: '',
+          gastoAlimentos: '',
+          gastoCasetasEfectivo: '',
+          gastoManiobras: '',
+          gastoOtros: '',
           rendimientoEsperado: '',
           observaciones: '',
           destinations: [{ id: Date.now().toString(), name: '', mapsLink: '', destinationAddress: '', currentStageIndex: 0, status: 'PENDING' as const, instructions: '', instructions_pdf_url: '', tripNumber: '' }]
@@ -2253,11 +2309,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                               </div>
                           </div>
 
-                          {idx === 0 && (
+                          {idx === 0 ? (
                             <div className="mt-4 pt-4 border-t border-gray-100">
-                                <label className={labelStyle}>Indicaciones Generales (Viaje Principal)</label>
+                                <label className={labelStyle}>Indicaciones Generales / Contacto y Teléfono (Viaje Principal)</label>
                                 <div className="flex gap-2">
-                                    <input className={inputStyle} placeholder="Puerta 4, EPP obligatorio..." value={newTrip.instructions} onChange={e => setNewTrip({...newTrip, instructions: e.target.value})} />
+                                    <input className={inputStyle} placeholder="Ej. Nombre: Contacto, Número: 5512345678, Puerta 4..." value={newTrip.instructions} onChange={e => setNewTrip({...newTrip, instructions: e.target.value})} />
                                     <label className="shrink-0 bg-slate-100 border border-gray-300 p-3 rounded-lg cursor-pointer hover:bg-slate-200 transition-colors flex items-center justify-center">
                                     <Paperclip className={`h-5 w-5 ${newTrip.indicaciones_pdf_url ? 'text-green-600' : 'text-gray-500'}`} />
                                     <input type="file" accept="application/pdf" className="hidden" onChange={(e) => handlePdfUpload(e, 'GENERAL')} />
@@ -2265,6 +2321,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                                 </div>
                                 {uploadingPdfId === 'GENERAL' && <p className="text-[10px] text-blue-600 font-bold mt-1 animate-pulse">Subiendo PDF...</p>}
                                 {newTrip.indicaciones_pdf_url && <p className="text-[10px] text-green-600 font-bold mt-1 flex items-center"><Check className="h-3 w-3 mr-1" /> PDF Adjuntado Correctamente</p>}
+                            </div>
+                          ) : (
+                            <div className="mt-4 pt-4 border-t border-gray-100">
+                                <label className={labelStyle}>Indicaciones / Contacto y Teléfono (Parada #{idx + 1})</label>
+                                <div className="flex gap-2">
+                                    <input
+                                      className={inputStyle}
+                                      placeholder="Ej. Nombre: Contacto de entrega, Número: 6671234567..."
+                                      value={dest.instructions || ''}
+                                      onChange={e => updateDestination(dest.id, 'instructions', e.target.value)}
+                                    />
+                                    <label className="shrink-0 bg-slate-100 border border-gray-300 p-3 rounded-lg cursor-pointer hover:bg-slate-200 transition-colors flex items-center justify-center" title={`Adjuntar PDF de indicaciones para Parada #${idx + 1}`}>
+                                      <Paperclip className={`h-5 w-5 ${dest.instructions_pdf_url ? 'text-green-600' : 'text-gray-500'}`} />
+                                      <input type="file" accept="application/pdf" className="hidden" onChange={(e) => handlePdfUpload(e, dest.id)} />
+                                    </label>
+                                </div>
+                                {uploadingPdfId === dest.id && <p className="text-[10px] text-blue-600 font-bold mt-1 animate-pulse">Subiendo PDF...</p>}
+                                {dest.instructions_pdf_url && <p className="text-[10px] text-green-600 font-bold mt-1 flex items-center"><Check className="h-3 w-3 mr-1" /> PDF Adjuntado Correctamente</p>}
                             </div>
                           )}
                         </div>
@@ -2328,10 +2402,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
                         <div>
-                            <label className="text-[10px] font-black text-slate-400 uppercase mb-1 block">CASETAS IAVE ($)</label>
+                            <label className="text-[10px] font-black text-slate-400 uppercase mb-1 block">CASETAS EN EFECTIVO</label>
                             <div className="relative">
                                 <span className="absolute left-3 top-3 text-gray-500 font-bold">$</span>
-                                <input type="number" step="0.01" className={`${inputStyle} pl-8`} placeholder="0.00" value={newTrip.casetasIave} onChange={e => setNewTrip({...newTrip, casetasIave: e.target.value})} />
+                                <input type="number" step="0.01" className={`${inputStyle} pl-8`} placeholder="0.00" value={newTrip.gastoCasetasEfectivo} onChange={e => handleBreakdownExpenseChange('gastoCasetasEfectivo', e.target.value)} />
+                            </div>
+                        </div>
+                        <div>
+                            <label className="text-[10px] font-black text-slate-400 uppercase mb-1 block">ALIMENTOS</label>
+                            <div className="relative">
+                                <span className="absolute left-3 top-3 text-gray-500 font-bold">$</span>
+                                <input type="number" step="0.01" className={`${inputStyle} pl-8`} placeholder="0.00" value={newTrip.gastoAlimentos} onChange={e => handleBreakdownExpenseChange('gastoAlimentos', e.target.value)} />
+                            </div>
+                        </div>
+                        <div>
+                            <label className="text-[10px] font-black text-slate-400 uppercase mb-1 block">MANIOBRAS</label>
+                            <div className="relative">
+                                <span className="absolute left-3 top-3 text-gray-500 font-bold">$</span>
+                                <input type="number" step="0.01" className={`${inputStyle} pl-8`} placeholder="0.00" value={newTrip.gastoManiobras} onChange={e => handleBreakdownExpenseChange('gastoManiobras', e.target.value)} />
+                            </div>
+                        </div>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
+                        <div>
+                            <label className="text-[10px] font-black text-slate-400 uppercase mb-1 block">OTROS</label>
+                            <div className="relative">
+                                <span className="absolute left-3 top-3 text-gray-500 font-bold">$</span>
+                                <input type="number" step="0.01" className={`${inputStyle} pl-8`} placeholder="0.00" value={newTrip.gastoOtros} onChange={e => handleBreakdownExpenseChange('gastoOtros', e.target.value)} />
                             </div>
                         </div>
                         <div>

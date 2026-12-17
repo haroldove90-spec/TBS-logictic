@@ -1895,19 +1895,26 @@ export const exportTripAssignmentPDF = (
       : '—';
   const yieldText = expectedYield > 0 ? `RENDIMIENTO\n${expectedYield} km/L` : 'RENDIMIENTO\n—';
 
-  // Gastos asignados
-  const assignedExpenses = Number(trip.gastosDepositados) || 0;
-  const iaveAmount = Number(trip.casetasIave) || 0;
-  const expensesParts: string[] = [];
-  if (assignedExpenses > 0) {
-    expensesParts.push(formatCurrencyMXN(assignedExpenses));
-  }
-  if (iaveAmount > 0) {
-    expensesParts.push(`Casetas IAVE: ${formatCurrencyMXN(iaveAmount)}`);
-  }
-  const assignedExpensesText = expensesParts.length > 0 ? expensesParts.join('   |   ') : '—';
+  // Gastos asignados desglosados (Alimentos, Casetas en efectivo, Maniobras, Otros)
+  const gAlimentos = Number(trip.gastoAlimentos) || 0;
+  const gCasetasEfec = Number(trip.gastoCasetasEfectivo) || 0;
+  const gManiobras = Number(trip.gastoManiobras) || 0;
+  const gOtros = Number(trip.gastoOtros) || 0;
+  const breakdownSum = gAlimentos + gCasetasEfec + gManiobras + gOtros;
+  const hasBreakdown = breakdownSum > 0;
+  const totalAssigned = Number(trip.gastosDepositados) > 0 ? Number(trip.gastosDepositados) : breakdownSum;
 
-  // Observaciones + indicaciones
+  let assignedExpensesText = '—';
+  if (hasBreakdown) {
+    const line1 = `Alimentos: ${formatCurrencyMXN(gAlimentos)}   |   Casetas en efectivo: ${formatCurrencyMXN(gCasetasEfec)}`;
+    const line2 = `Maniobras: ${formatCurrencyMXN(gManiobras)}   |   Otros: ${formatCurrencyMXN(gOtros)}`;
+    const line3 = `Total Gastos Asignados: ${formatCurrencyMXN(totalAssigned)}`;
+    assignedExpensesText = `${line1}\n${line2}\n${line3}`;
+  } else if (totalAssigned > 0) {
+    assignedExpensesText = formatCurrencyMXN(totalAssigned);
+  }
+
+  // Observaciones + indicaciones generales + contactos/indicaciones por parada
   const obsParts: string[] = [];
   if (trip.observaciones && trip.observaciones.trim() !== '') {
     obsParts.push(trip.observaciones.trim());
@@ -1917,8 +1924,16 @@ export const exportTripAssignmentPDF = (
     trip.instructions.trim() !== '' &&
     trip.instructions.trim() !== (trip.observaciones || '').trim()
   ) {
-    obsParts.push(`Indicaciones: ${trip.instructions.trim()}`);
+    obsParts.push(`Indicaciones (Parada #1): ${trip.instructions.trim()}`);
   }
+  destinationsList.forEach((d, idx) => {
+    const stopNote = (d.instructions || '').trim();
+    if (!stopNote) return;
+    // Evitar duplicar si en parada #1 coincide con indicaciones generales
+    if (idx === 0 && stopNote === (trip.instructions || '').trim()) return;
+    const stopLabel = d.name ? `Parada #${idx + 1} (${d.name})` : `Parada #${idx + 1}`;
+    obsParts.push(`${stopLabel}: ${stopNote}`);
+  });
   const observationsText = obsParts.length > 0 ? obsParts.join('\n') : '—';
 
   // Encabezado institucional sutil arriba del formato
@@ -1942,6 +1957,7 @@ export const exportTripAssignmentPDF = (
   doc.text(metaRight, pageWidth - marginX, 13, { align: 'right' });
 
   // Cuadrícula de 6 columnas (suma = 251 mm, centrada en Letter Landscape 279.4 mm)
+  // Anchos ajustados para que PROYECTO (col 2 = 31mm) y RENDIMIENTO (col 5 = 34mm) salgan completos en 1 sola línea
   const labelStyle = {
     halign: 'center' as const,
     valign: 'middle' as const,
@@ -1959,12 +1975,12 @@ export const exportTripAssignmentPDF = (
 
   autoTable(doc, {
     startY: 17,
-    margin: { left: marginX, right: marginX, bottom: 18 },
+    margin: { left: marginX, right: marginX, bottom: 16 },
     theme: 'grid',
     styles: {
       font: 'helvetica',
       fontSize: 9.5,
-      cellPadding: { top: 3.6, right: 4, bottom: 3.6, left: 4 },
+      cellPadding: { top: 3.6, right: 3.2, bottom: 3.6, left: 3.2 },
       lineColor: [0, 0, 0],
       lineWidth: 0.28,
       textColor: [15, 23, 42],
@@ -1972,12 +1988,12 @@ export const exportTripAssignmentPDF = (
       valign: 'middle'
     },
     columnStyles: {
-      0: { cellWidth: 74 },
-      1: { cellWidth: 62 },
-      2: { cellWidth: 23 },
+      0: { cellWidth: 68 },
+      1: { cellWidth: 56 },
+      2: { cellWidth: 31 },
       3: { cellWidth: 36 },
-      4: { cellWidth: 28 },
-      5: { cellWidth: 28 }
+      4: { cellWidth: 26 },
+      5: { cellWidth: 34 }
     },
     body: [
       // Encabezado principal azul oscuro
@@ -2058,10 +2074,10 @@ export const exportTripAssignmentPDF = (
         { content: fuelTotalText, colSpan: 3, styles: { ...valueStyle, halign: 'center', fontStyle: 'bold' } },
         { content: yieldText, styles: { ...labelStyle, fontSize: 8.5 } }
       ],
-      // Fila 9: GASTOS ASIGNADOS
+      // Fila 9: GASTOS ASIGNADOS (desglosados)
       [
         { content: 'GASTOS ASIGNADOS', styles: labelStyle },
-        { content: assignedExpensesText, colSpan: 5, styles: { ...valueStyle, fontStyle: 'bold' } }
+        { content: assignedExpensesText, colSpan: 5, styles: { ...valueStyle, fontStyle: 'bold', fontSize: 9 } }
       ],
       // Fila 10: OBSERVACIONES
       [
@@ -2071,32 +2087,14 @@ export const exportTripAssignmentPDF = (
     ]
   });
 
-  // Sección de firmas al pie si hay espacio disponible en la página
-  const finalY = (doc as any).lastAutoTable?.finalY || 160;
-  if (finalY + 28 < pageHeight) {
-    const signY = Math.min(finalY + 24, pageHeight - 18);
-    doc.setDrawColor(100, 116, 139);
-    doc.setLineWidth(0.3);
-    // Firma izquierda: Torre de Control / Despacho
-    doc.line(38, signY, 118, signY);
-    // Firma derecha: Operador
-    doc.line(pageWidth - 118, signY, pageWidth - 38, signY);
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.5);
-    doc.setTextColor(30, 41, 59);
-    doc.text('AUTORIZÓ (TORRE DE CONTROL)', 78, signY + 4.5, { align: 'center' });
-    doc.text(`RECIBIÓ OPERADOR: ${operatorName.toUpperCase()}`, pageWidth - 78, signY + 4.5, { align: 'center' });
-  }
-
-  // Pie de página discreto
+  // Pie de página discreto (sin firmas por solicitud del cliente)
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
   doc.setTextColor(100, 116, 139);
   doc.text(
     `TBS Logistics Services — Asignación de Viaje ${trip.code || ''}  |  Generado el ${generatedAt}`,
     pageWidth / 2,
-    pageHeight - 6,
+    pageHeight - 8,
     { align: 'center' }
   );
 
