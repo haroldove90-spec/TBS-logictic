@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { TRIP_STAGES, MOCK_OPERATORS } from '../constants';
-import { Trip, TripStatus, EvidenceStatus, Evidence, LocationReport, TripDestination, ExpenseRecord, Unit, Operator } from '../types';
+import { Trip, TripStatus, EvidenceStatus, Evidence, LocationReport, TripDestination, ExpenseRecord, Unit, Operator, ClientRoute } from '../types';
 import { supabase } from '../supabaseClient';
 import { sendPushNotification, playSound, createTripEvent, buildFullTripEventLog, formatFullDateTime, getStageFormattedDate } from '../utils';
+import { ClientsModule } from '../components/ClientsModule';
 import { Siren, Search, Filter, CheckCircle, Clock, MapPin, Truck, AlertTriangle, Plus, X, Users, Save, Eye, ChevronRight, FileText, Link, ThumbsUp, ThumbsDown, Camera, AlertCircle, Folder, Download, ZoomIn, Image as ImageIcon, Archive, Map, Fuel, Loader, FileWarning, Paperclip, Check, Trash2, Navigation, Circle, CheckCircle2, Dot, Share2, Calendar, Building2, MessageSquare, Wallet, Wrench, Briefcase, FileJson, Hash, Gauge, Box, CreditCard, Pencil, UserCog, User, Lock, FileBadge, EyeOff, DollarSign, Database, ExternalLink, Copy, FileSpreadsheet } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -20,6 +21,7 @@ import {
   exportMasterDatabaseExcel,
   exportMasterDatabasePDF,
   exportTripAssignmentPDF,
+  SAMPLE_CLIENT_ROUTES,
   buildMasterDatabaseRows,
   MASTER_DB_COLUMNS,
   MASTER_DB_CURRENCY_COLS,
@@ -93,7 +95,7 @@ const generateUUID = () => {
 };
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateTrip, onAddTrip, onDeleteTrip }) => {
-  const [activeTab, setActiveTab] = useState<'MONITOR' | 'CREATE' | 'HISTORY' | 'FLEET' | 'OPERATORS' | 'EXPENSES' | 'DATABASE'>('MONITOR');
+  const [activeTab, setActiveTab] = useState<'MONITOR' | 'CREATE' | 'HISTORY' | 'FLEET' | 'OPERATORS' | 'CLIENTS' | 'EXPENSES' | 'DATABASE'>('MONITOR');
   const [filterText, setFilterText] = useState('');
   
   // Filtros por fecha / período para consultas y descargas
@@ -223,10 +225,187 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
   const [operatorsList, setOperatorsList] = useState<Operator[]>([]);
   const [editingOperatorId, setEditingOperatorId] = useState<string | null>(null);
   
+  // Estado para Catálogo de Clientes y Direcciones
+  const [clientsList, setClientsList] = useState<ClientRoute[]>([]);
+  const [clientsTableMissing, setClientsTableMissing] = useState(false);
+
   // Estado para mostrar contraseña en formulario de operador
   const [showOperatorPass, setShowOperatorPass] = useState(false);
 
   const criticalTrips = trips.filter(t => t.hasIncident || t.status === TripStatus.DELAYED || t.status === TripStatus.INCIDENT);
+
+  const CLIENTES_LOCAL_KEY = 'tbs_clientes_catalog_v1';
+
+  const makeClientRouteKey = (r: Pick<ClientRoute, 'cliente' | 'proyecto' | 'lugar_carga' | 'direccion_carga' | 'lugar_descarga' | 'direccion_descarga'>) =>
+    [
+      (r.cliente || '').trim().toLowerCase(),
+      (r.proyecto || '').trim().toLowerCase(),
+      (r.lugar_carga || '').trim().toLowerCase(),
+      (r.direccion_carga || '').trim().toLowerCase(),
+      (r.lugar_descarga || '').trim().toLowerCase(),
+      (r.direccion_descarga || '').trim().toLowerCase()
+    ].join('|');
+
+  const loadLocalClients = (): ClientRoute[] => {
+    try {
+      const raw = localStorage.getItem(CLIENTES_LOCAL_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    const seeded: ClientRoute[] = SAMPLE_CLIENT_ROUTES.map(r => ({
+      ...r,
+      id: generateUUID()
+    }));
+    try {
+      localStorage.setItem(CLIENTES_LOCAL_KEY, JSON.stringify(seeded));
+    } catch {
+      // ignore
+    }
+    return seeded;
+  };
+
+  const saveLocalClients = (rows: ClientRoute[]) => {
+    try {
+      localStorage.setItem(CLIENTES_LOCAL_KEY, JSON.stringify(rows));
+    } catch {
+      // ignore
+    }
+  };
+
+  const fetchClientsCatalog = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('clientes')
+        .select('*')
+        .order('cliente', { ascending: true });
+
+      if (error) {
+        const msg = (error.message || '').toLowerCase();
+        if (
+          error.code === '42P01' ||
+          error.code === 'PGRST205' ||
+          msg.includes('does not exist') ||
+          msg.includes('could not find the table') ||
+          msg.includes('clientes')
+        ) {
+          setClientsTableMissing(true);
+          setClientsList(loadLocalClients());
+          return;
+        }
+        console.warn('Error al consultar catálogo de clientes:', error.message);
+        return;
+      }
+
+      setClientsTableMissing(false);
+      if (data && data.length > 0) {
+        setClientsList(data as ClientRoute[]);
+      } else {
+        // Si la tabla existe en Supabase pero está vacía la primera vez, precargar los 6 registros de prueba solicitados
+        const alreadySeeded = localStorage.getItem('tbs_clientes_supabase_seeded_v1') === '1';
+        if (!alreadySeeded) {
+          const { data: inserted, error: seedErr } = await supabase
+            .from('clientes')
+            .insert(SAMPLE_CLIENT_ROUTES)
+            .select('*');
+          if (!seedErr && inserted) {
+            localStorage.setItem('tbs_clientes_supabase_seeded_v1', '1');
+            setClientsList(inserted as ClientRoute[]);
+            return;
+          }
+        }
+        setClientsList([]);
+      }
+    } catch (err) {
+      console.warn('Excepción al cargar clientes:', err);
+      setClientsTableMissing(true);
+      setClientsList(loadLocalClients());
+    }
+  };
+
+  const handleSaveClientRoute = async (data: Omit<ClientRoute, 'id'>, editingId: string | null) => {
+    if (clientsTableMissing) {
+      let next: ClientRoute[];
+      if (editingId) {
+        next = clientsList.map(c => (c.id === editingId ? { ...c, ...data } : c));
+      } else {
+        next = [{ ...data, id: generateUUID(), created_at: new Date().toISOString() }, ...clientsList];
+      }
+      setClientsList(next);
+      saveLocalClients(next);
+      playSound('success');
+      return;
+    }
+
+    if (editingId) {
+      const { error } = await supabase.from('clientes').update(data).eq('id', editingId);
+      if (error) throw error;
+    } else {
+      const { error } = await supabase.from('clientes').insert(data);
+      if (error) throw error;
+    }
+    await fetchClientsCatalog();
+    playSound('success');
+  };
+
+  const handleBulkImportClients = async (
+    rows: Omit<ClientRoute, 'id'>[]
+  ): Promise<{ inserted: number; duplicates: number }> => {
+    const existingKeys = new Set(clientsList.map(makeClientRouteKey));
+    const uniqueToInsert: Omit<ClientRoute, 'id'>[] = [];
+    let duplicates = 0;
+
+    for (const row of rows) {
+      const key = makeClientRouteKey(row);
+      if (existingKeys.has(key)) {
+        duplicates++;
+      } else {
+        existingKeys.add(key);
+        uniqueToInsert.push(row);
+      }
+    }
+
+    if (uniqueToInsert.length === 0) {
+      return { inserted: 0, duplicates };
+    }
+
+    if (clientsTableMissing) {
+      const added: ClientRoute[] = uniqueToInsert.map(r => ({
+        ...r,
+        id: generateUUID(),
+        created_at: new Date().toISOString()
+      }));
+      const next = [...clientsList, ...added];
+      setClientsList(next);
+      saveLocalClients(next);
+      playSound('success');
+      return { inserted: added.length, duplicates };
+    }
+
+    const { error } = await supabase.from('clientes').insert(uniqueToInsert);
+    if (error) throw error;
+    await fetchClientsCatalog();
+    playSound('success');
+    return { inserted: uniqueToInsert.length, duplicates };
+  };
+
+  const handleDeleteClientRoute = async (id: string) => {
+    if (clientsTableMissing) {
+      const next = clientsList.filter(c => c.id !== id);
+      setClientsList(next);
+      saveLocalClients(next);
+      return;
+    }
+    const { error } = await supabase.from('clientes').delete().eq('id', id);
+    if (error) {
+      alert(`Error al eliminar cliente: ${error.message}`);
+      return;
+    }
+    setClientsList(prev => prev.filter(c => c.id !== id));
+  };
 
   // Fetch initial data
   useEffect(() => {
@@ -238,6 +417,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
           // Fetch operators for all tabs where we need to display operator names
           const { data: operatorsData } = await supabase.from('operadores').select('*').order('created_at', { ascending: false });
           if (operatorsData) setOperatorsList(operatorsData as Operator[]);
+
+          // Fetch clients catalog for Clientes tab and Nuevo/Editar Viaje sync
+          await fetchClientsCatalog();
       };
       fetchData();
   }, [activeTab]);
@@ -1883,11 +2065,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
               <button onClick={() => setActiveTab('CREATE')} className={`px-4 py-2 rounded-lg font-bold transition-colors flex items-center whitespace-nowrap ${activeTab === 'CREATE' ? 'bg-blue-700 text-white' : 'bg-white text-blue-700 hover:bg-blue-50'}`}><Plus className="h-4 w-4 mr-2" /> Nuevo Viaje</button>
               <button onClick={() => setActiveTab('FLEET')} className={`px-4 py-2 rounded-lg font-bold transition-colors flex items-center whitespace-nowrap ${activeTab === 'FLEET' ? 'bg-orange-600 text-white' : 'bg-white text-orange-600 hover:bg-orange-50'}`}><Truck className="h-4 w-4 mr-2" /> Flota</button>
               <button onClick={() => setActiveTab('OPERATORS')} className={`px-4 py-2 rounded-lg font-bold transition-colors flex items-center whitespace-nowrap ${activeTab === 'OPERATORS' ? 'bg-indigo-600 text-white' : 'bg-white text-indigo-600 hover:bg-indigo-50'}`}><UserCog className="h-4 w-4 mr-2" /> Usuarios</button>
+              <button onClick={() => setActiveTab('CLIENTS')} className={`px-4 py-2 rounded-lg font-bold transition-colors flex items-center whitespace-nowrap ${activeTab === 'CLIENTS' ? 'bg-violet-700 text-white shadow' : 'bg-white text-violet-700 hover:bg-violet-50'}`}><Building2 className="h-4 w-4 mr-2" /> Clientes</button>
               <button onClick={() => setActiveTab('EXPENSES')} className={`px-4 py-2 rounded-lg font-bold transition-colors flex items-center whitespace-nowrap ${activeTab === 'EXPENSES' ? 'bg-amber-600 text-white shadow' : 'bg-white text-amber-700 hover:bg-amber-50'}`}><DollarSign className="h-4 w-4 mr-2" /> Gastos</button>
               <button onClick={() => setActiveTab('HISTORY')} className={`px-4 py-2 rounded-lg font-bold transition-colors flex items-center whitespace-nowrap ${activeTab === 'HISTORY' ? 'bg-emerald-700 text-white' : 'bg-white text-emerald-700 hover:bg-emerald-50'}`}><Archive className="h-4 w-4 mr-2" /> Historial</button>
               <button onClick={() => setActiveTab('DATABASE')} className={`px-4 py-2 rounded-lg font-bold transition-colors flex items-center whitespace-nowrap ${activeTab === 'DATABASE' ? 'bg-cyan-700 text-white shadow' : 'bg-white text-cyan-800 hover:bg-cyan-50'}`}><Database className="h-4 w-4 mr-2" /> Base de datos</button>
           </div>
       </div>
+
+      {activeTab === 'CLIENTS' && (
+          <ClientsModule
+              clients={clientsList}
+              isTableMissing={clientsTableMissing}
+              onSaveClient={handleSaveClientRoute}
+              onBulkImportClients={handleBulkImportClients}
+              onDeleteClient={handleDeleteClientRoute}
+              onClose={() => setActiveTab('MONITOR')}
+          />
+      )}
 
       {activeTab === 'OPERATORS' && (
           <div className="space-y-6">
@@ -2180,23 +2374,295 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
 
       {/* Resto de tabs (CREATE, HISTORY, MONITOR) ... */}
       
-      {activeTab === 'CREATE' && (
+      {activeTab === 'CREATE' && (() => {
+          // Datos sincronizados del Catálogo de Clientes para autollenado rápido
+          const uniqueClientRecord: Record<string, string> = {};
+          clientsList.forEach(c => {
+              const clean = (c.cliente || '').trim();
+              if (clean && !uniqueClientRecord[clean.toLowerCase()]) {
+                  uniqueClientRecord[clean.toLowerCase()] = clean;
+              }
+          });
+          const uniqueCatalogClients: string[] = Object.values(uniqueClientRecord).sort((a, b) =>
+              a.localeCompare(b, 'es')
+          );
+
+          const activeClientKey = (newTrip.client || '').trim().toLowerCase();
+          const activeProjectKey = (newTrip.project || '').trim().toLowerCase();
+
+          const clientMatchedRoutes = activeClientKey
+              ? clientsList.filter(c => (c.cliente || '').trim().toLowerCase() === activeClientKey)
+              : [];
+
+          const projectRecord: Record<string, string> = {};
+          clientMatchedRoutes.forEach(c => {
+              const clean = (c.proyecto || '').trim();
+              if (clean && !projectRecord[clean.toLowerCase()]) {
+                  projectRecord[clean.toLowerCase()] = clean;
+              }
+          });
+          const clientProjects: string[] = Object.values(projectRecord);
+
+          const scopedRoutes =
+              activeProjectKey && clientMatchedRoutes.some(c => (c.proyecto || '').trim().toLowerCase() === activeProjectKey)
+                  ? clientMatchedRoutes.filter(c => (c.proyecto || '').trim().toLowerCase() === activeProjectKey)
+                  : clientMatchedRoutes;
+
+          const dedupeOrigins = (routes: ClientRoute[]): ClientRoute[] => {
+              const seen: Record<string, ClientRoute> = {};
+              routes.forEach(r => {
+                  const k = `${(r.lugar_carga || '').trim().toLowerCase()}|${(r.direccion_carga || '').trim().toLowerCase()}`;
+                  if ((r.lugar_carga || r.direccion_carga) && !seen[k]) {
+                      seen[k] = r;
+                  }
+              });
+              return Object.values(seen);
+          };
+
+          const dedupeDestinations = (routes: ClientRoute[]): ClientRoute[] => {
+              const seen: Record<string, ClientRoute> = {};
+              routes.forEach(r => {
+                  const k = `${(r.lugar_descarga || '').trim().toLowerCase()}|${(r.direccion_descarga || '').trim().toLowerCase()}`;
+                  if ((r.lugar_descarga || r.direccion_descarga) && !seen[k]) {
+                      seen[k] = r;
+                  }
+              });
+              return Object.values(seen);
+          };
+
+          const clientOriginOptions = dedupeOrigins(scopedRoutes);
+          const allOtherOriginOptions = dedupeOrigins(
+              clientsList.filter(c => (c.cliente || '').trim().toLowerCase() !== activeClientKey)
+          );
+
+          const clientDestOptions = dedupeDestinations(scopedRoutes);
+          const allOtherDestOptions = dedupeDestinations(
+              clientsList.filter(c => (c.cliente || '').trim().toLowerCase() !== activeClientKey)
+          );
+
+          const handleSelectSyncedClient = (selectedName: string) => {
+              const clean = selectedName.trim();
+              if (!clean) {
+                  setNewTrip(prev => ({ ...prev, client: '' }));
+                  return;
+              }
+              const routes = clientsList.filter(c => (c.cliente || '').trim().toLowerCase() === clean.toLowerCase());
+              const projs = Array.from(new Set(routes.map(r => (r.proyecto || '').trim()).filter(Boolean)));
+              const origins = dedupeOrigins(routes);
+              const dests = dedupeDestinations(routes);
+
+              setNewTrip(prev => {
+                  const autoProject = projs.length === 1 ? projs[0] : (projs.length > 0 && !prev.project ? projs[0] : prev.project);
+                  const autoOrigin = origins.length === 1 ? origins[0] : null;
+                  const nextDestinations = [...prev.destinations];
+                  // Si el cliente solo tiene 1 destino registrado y la Parada #1 está vacía, llenarla automáticamente
+                  if (dests.length === 1 && nextDestinations.length > 0 && !nextDestinations[0].name.trim()) {
+                      nextDestinations[0] = {
+                          ...nextDestinations[0],
+                          name: dests[0].lugar_descarga || '',
+                          destinationAddress: dests[0].direccion_descarga || '',
+                          mapsLink: dests[0].maps_descarga || nextDestinations[0].mapsLink || ''
+                      };
+                  }
+                  return {
+                      ...prev,
+                      client: clean,
+                      project: autoProject,
+                      origin: autoOrigin ? (autoOrigin.lugar_carga || prev.origin) : prev.origin,
+                      originAddress: autoOrigin ? (autoOrigin.direccion_carga || prev.originAddress) : prev.originAddress,
+                      originMapsLink: autoOrigin ? (autoOrigin.maps_carga || prev.originMapsLink) : prev.originMapsLink,
+                      instructions:
+                          dests.length === 1 && dests[0].contacto_descarga && !prev.instructions
+                              ? dests[0].contacto_descarga
+                              : prev.instructions,
+                      destinations: nextDestinations
+                  };
+              });
+          };
+
+          const handleSelectSyncedOrigin = (routeId: string) => {
+              const found = clientsList.find(c => c.id === routeId);
+              if (!found) return;
+              setNewTrip(prev => ({
+                  ...prev,
+                  origin: found.lugar_carga || prev.origin,
+                  originAddress: found.direccion_carga || '',
+                  originMapsLink: found.maps_carga || prev.originMapsLink || ''
+              }));
+          };
+
+          const handleSelectSyncedDestination = (destId: string, idx: number, routeId: string) => {
+              const found = clientsList.find(c => c.id === routeId);
+              if (!found) return;
+              setNewTrip(prev => ({
+                  ...prev,
+                  instructions:
+                      idx === 0 && found.contacto_descarga && !prev.instructions
+                          ? found.contacto_descarga
+                          : prev.instructions,
+                  destinations: prev.destinations.map(d =>
+                      d.id === destId
+                          ? {
+                                ...d,
+                                name: found.lugar_descarga || d.name,
+                                destinationAddress: found.direccion_descarga || '',
+                                mapsLink: found.maps_descarga || d.mapsLink || '',
+                                instructions:
+                                    idx > 0 && found.contacto_descarga && !d.instructions
+                                        ? found.contacto_descarga
+                                        : d.instructions
+                            }
+                          : d
+                  )
+              }));
+          };
+
+          return (
           <div className="bg-white rounded-xl shadow-lg border border-gray-200 max-w-2xl mx-auto overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-300">
               <div className="bg-blue-700 p-4 text-white flex justify-between items-center"><h3 className="font-bold text-lg flex items-center">{editingTripId ? <Pencil className="h-5 w-5 mr-2" /> : <Plus className="h-5 w-5 mr-2" />} {editingTripId ? 'Actualizar Viaje' : 'Nuevo Viaje'}</h3><button onClick={handleCancelEditTrip} className="hover:bg-blue-600 rounded p-1 transition-colors"><X className="h-5 w-5" /></button></div>
               <form onSubmit={handleCreateTrip} className="p-6 space-y-5">
                   <div className="space-y-4">
+                      {/* Selector sincronizado del catálogo de Clientes */}
+                      {uniqueCatalogClients.length > 0 && (
+                        <div className="bg-violet-50 border border-violet-200 rounded-xl p-3.5 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                                <label className="text-[11px] font-black text-violet-900 uppercase tracking-wider flex items-center gap-1.5">
+                                    <Building2 className="h-4 w-4 text-violet-700" />
+                                    <span>Autollenado rápido desde Catálogo de Clientes</span>
+                                </label>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('CLIENTS')}
+                                    className="text-[11px] font-bold text-violet-700 hover:text-violet-900 underline"
+                                >
+                                    Administrar catálogo
+                                </button>
+                            </div>
+                            <select
+                                className="w-full px-3 py-2 bg-white border border-violet-300 rounded-lg text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-violet-500"
+                                value={uniqueCatalogClients.find(n => n.toLowerCase() === activeClientKey) || ''}
+                                onChange={e => handleSelectSyncedClient(e.target.value)}
+                            >
+                                <option value="">-- Seleccionar cliente registrado (o escribe uno manualmente abajo) --</option>
+                                {uniqueCatalogClients.map(clientName => {
+                                    const count = dedupeDestinations(
+                                        clientsList.filter(c => c.cliente.trim().toLowerCase() === clientName.toLowerCase())
+                                    ).length;
+                                    return (
+                                        <option key={clientName} value={clientName}>
+                                            {clientName} ({count} {count === 1 ? 'destino registrado' : 'destinos registrados'})
+                                        </option>
+                                    );
+                                })}
+                            </select>
+                            {clientMatchedRoutes.length > 0 && (
+                                <p className="text-[11px] text-violet-800 font-semibold">
+                                    Sincronizado: {clientOriginOptions.length} lugar(es) de carga y {clientDestOptions.length} dirección(es) de descarga disponibles abajo.
+                                </p>
+                            )}
+                        </div>
+                      )}
+
+                      <datalist id="trip-clients-datalist">
+                          {uniqueCatalogClients.map(c => <option key={c} value={c} />)}
+                      </datalist>
+                      <datalist id="trip-projects-datalist">
+                          {clientProjects.map(p => <option key={p} value={p} />)}
+                      </datalist>
+
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                         <div><label className={labelStyle}>Número de Viaje / Folio</label><div className="relative"><Hash className="absolute left-3 top-3 h-5 w-5 text-gray-400" /><input required type="text" className={`${inputStyle} pl-10`} placeholder="Ej. VIA-12345" value={newTrip.code} onChange={e => setNewTrip({...newTrip, code: e.target.value})} /></div></div>
                         <div><label className={labelStyle}>Folio Cliente <span className="text-xs font-normal text-slate-400">(Opcional)</span></label><input type="text" className={inputStyle} placeholder="Ej. 6699-CONSU-1384" value={newTrip.folioCliente} onChange={e => setNewTrip({...newTrip, folioCliente: e.target.value})} /></div>
-                        <div><label className={labelStyle}>Cliente</label><input required type="text" className={inputStyle} placeholder="Ej. Ford Motor Co." value={newTrip.client} onChange={e => setNewTrip({...newTrip, client: e.target.value})} /></div>
-                        <div><label className={labelStyle}>Proyecto</label><input required type="text" className={inputStyle} placeholder="Ej. Just In Time" value={newTrip.project} onChange={e => setNewTrip({...newTrip, project: e.target.value})} /></div>
+                        <div>
+                            <label className={labelStyle}>Cliente</label>
+                            <input
+                                required
+                                list="trip-clients-datalist"
+                                type="text"
+                                className={inputStyle}
+                                placeholder="Ej. IEPSA, Talleres Gráficos de México..."
+                                value={newTrip.client}
+                                onChange={e => {
+                                    const val = e.target.value;
+                                    const exact = uniqueCatalogClients.find(n => n.toLowerCase() === val.trim().toLowerCase());
+                                    if (exact) {
+                                        handleSelectSyncedClient(exact);
+                                    } else {
+                                        setNewTrip({ ...newTrip, client: val });
+                                    }
+                                }}
+                            />
+                        </div>
+                        <div>
+                            <label className={labelStyle}>Proyecto</label>
+                            <input
+                                required
+                                list="trip-projects-datalist"
+                                type="text"
+                                className={inputStyle}
+                                placeholder="Ej. SEP CURRICULARES"
+                                value={newTrip.project}
+                                onChange={e => setNewTrip({...newTrip, project: e.target.value})}
+                            />
+                            {clientProjects.length > 1 && (
+                                <div className="flex flex-wrap gap-1.5 mt-1.5">
+                                    {clientProjects.map(proj => (
+                                        <button
+                                            key={proj}
+                                            type="button"
+                                            onClick={() => setNewTrip(prev => ({ ...prev, project: proj }))}
+                                            className={`px-2 py-0.5 rounded text-[10px] font-bold border transition ${
+                                                newTrip.project.trim().toLowerCase() === proj.toLowerCase()
+                                                    ? 'bg-violet-700 text-white border-violet-700'
+                                                    : 'bg-violet-50 text-violet-800 border-violet-200 hover:bg-violet-100'
+                                            }`}
+                                        >
+                                            {proj}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
                         <div><label className={labelStyle}>Cliente Descarga <span className="text-xs font-normal text-slate-400">(Opcional)</span></label><input type="text" className={inputStyle} placeholder="Ej. Tlalnepantla / Coyoacán" value={newTrip.clienteDescarga} onChange={e => setNewTrip({...newTrip, clienteDescarga: e.target.value})} /></div>
                         <div><label className={labelStyle}>Línea <span className="text-xs font-normal text-slate-400">(Opcional)</span></label><input type="text" className={inputStyle} placeholder="Ej. TBS" value={newTrip.linea} onChange={e => setNewTrip({...newTrip, linea: e.target.value})} /></div>
                       </div>
                       <div className="md:col-span-2 bg-slate-50 p-4 rounded-lg border border-slate-200">
-                          <h4 className="text-sm font-black text-slate-800 uppercase tracking-wider flex items-center mb-3">
-                              <Box className="h-4 w-4 mr-2 text-red-600" /> ORIGEN DE CARGA
-                          </h4>
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+                              <h4 className="text-sm font-black text-slate-800 uppercase tracking-wider flex items-center">
+                                  <Box className="h-4 w-4 mr-2 text-red-600" /> ORIGEN DE CARGA
+                              </h4>
+                              {(clientOriginOptions.length > 0 || allOtherOriginOptions.length > 0) && (
+                                  <select
+                                      className="px-2.5 py-1.5 bg-white border border-violet-300 rounded-lg text-xs font-bold text-violet-900 outline-none focus:ring-2 focus:ring-violet-500 max-w-full sm:max-w-xs"
+                                      value=""
+                                      onChange={e => handleSelectSyncedOrigin(e.target.value)}
+                                  >
+                                      <option value="">
+                                          {clientOriginOptions.length > 0
+                                              ? `Elegir carga de ${newTrip.client} (${clientOriginOptions.length})...`
+                                              : 'Elegir dirección de carga del catálogo...'}
+                                      </option>
+                                      {clientOriginOptions.length > 0 && (
+                                          <optgroup label={`Carga registrada — ${newTrip.client}`}>
+                                              {clientOriginOptions.map(o => (
+                                                  <option key={o.id} value={o.id}>
+                                                      {o.lugar_carga} — {(o.direccion_carga || '').slice(0, 55)}
+                                                  </option>
+                                              ))}
+                                          </optgroup>
+                                      )}
+                                      {allOtherOriginOptions.length > 0 && (
+                                          <optgroup label="Otras direcciones de carga registradas">
+                                              {allOtherOriginOptions.map(o => (
+                                                  <option key={o.id} value={o.id}>
+                                                      [{o.cliente}] {o.lugar_carga} — {(o.direccion_carga || '').slice(0, 45)}
+                                                  </option>
+                                              ))}
+                                          </optgroup>
+                                      )}
+                                  </select>
+                              )}
+                          </div>
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                               <div>
                                   <label className={labelStyle}>Nombre del Lugar</label>
@@ -2282,6 +2748,42 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                           )}
 
                           <div className="space-y-3 ml-2">
+                              {/* Selector rápido sincronizado de Dirección de Descarga */}
+                              {(clientDestOptions.length > 0 || allOtherDestOptions.length > 0) && (
+                                <div className="bg-blue-50/70 border border-blue-200 rounded-lg p-2.5">
+                                    <label className="text-[10px] font-black text-blue-900 uppercase mb-1 block">
+                                        {clientDestOptions.length > 0
+                                            ? `Dirección de descarga sincronizada (${newTrip.client} — ${clientDestOptions.length} disponibles)`
+                                            : 'Seleccionar dirección de descarga del catálogo de Clientes'}
+                                    </label>
+                                    <select
+                                        className="w-full px-3 py-1.5 bg-white border border-blue-300 rounded-lg text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-500"
+                                        value=""
+                                        onChange={e => handleSelectSyncedDestination(dest.id, idx, e.target.value)}
+                                    >
+                                        <option value="">-- Elegir destino registrado para autollenar Parada #{idx + 1} --</option>
+                                        {clientDestOptions.length > 0 && (
+                                            <optgroup label={`Destinos de ${newTrip.client}`}>
+                                                {clientDestOptions.map(dOpt => (
+                                                    <option key={dOpt.id} value={dOpt.id}>
+                                                        {dOpt.lugar_descarga} — {(dOpt.direccion_descarga || '').slice(0, 65)}
+                                                    </option>
+                                                ))}
+                                            </optgroup>
+                                        )}
+                                        {allOtherDestOptions.length > 0 && (
+                                            <optgroup label="Destinos de otros clientes del catálogo">
+                                                {allOtherDestOptions.map(dOpt => (
+                                                    <option key={dOpt.id} value={dOpt.id}>
+                                                        [{dOpt.cliente}] {dOpt.lugar_descarga} — {(dOpt.direccion_descarga || '').slice(0, 50)}
+                                                    </option>
+                                                ))}
+                                            </optgroup>
+                                        )}
+                                    </select>
+                                </div>
+                              )}
+
                               <div>
                                   <label className="text-[10px] font-black text-slate-400 uppercase mb-1 block">PARADA #{idx+1}: DESTINO (NOMBRE)</label>
                                   <input required type="text" className={inputStyle} placeholder="Ej. Planta Ford Izcalli" value={dest.name} onChange={e => updateDestination(dest.id, 'name', e.target.value)} />
@@ -2489,7 +2991,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ trips, onUpdateT
                   </div>
               </form>
           </div>
-      )}
+          );
+      })()}
 
       {activeTab === 'HISTORY' && (
           <div className="space-y-6">

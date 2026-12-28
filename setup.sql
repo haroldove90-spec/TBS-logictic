@@ -450,3 +450,60 @@ BEGIN
         ';
     END IF;
 END $$;
+
+-- 11. TABLA: CLIENTES (Catálogo de Clientes, Proyectos y Direcciones de Carga / Descarga)
+CREATE TABLE IF NOT EXISTS clientes (
+    id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    cliente TEXT NOT NULL,
+    proyecto TEXT DEFAULT '',
+    lugar_carga TEXT DEFAULT '',
+    direccion_carga TEXT DEFAULT '',
+    lugar_descarga TEXT DEFAULT '',
+    direccion_descarga TEXT DEFAULT '',
+    maps_carga TEXT DEFAULT '',
+    maps_descarga TEXT DEFAULT '',
+    contacto_descarga TEXT DEFAULT ''
+);
+
+ALTER TABLE clientes ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'clientes' AND policyname = 'Public Read Clientes') THEN
+        CREATE POLICY "Public Read Clientes" ON clientes FOR SELECT USING (true);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'clientes' AND policyname = 'Public Insert Clientes') THEN
+        CREATE POLICY "Public Insert Clientes" ON clientes FOR INSERT WITH CHECK (true);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'clientes' AND policyname = 'Public Update Clientes') THEN
+        CREATE POLICY "Public Update Clientes" ON clientes FOR UPDATE USING (true);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'clientes' AND policyname = 'Public Delete Clientes') THEN
+        CREATE POLICY "Public Delete Clientes" ON clientes FOR DELETE USING (true);
+    END IF;
+
+    BEGIN
+        ALTER PUBLICATION supabase_realtime ADD TABLE clientes;
+    EXCEPTION WHEN duplicate_object OR others THEN NULL; END;
+END $$;
+
+-- Registros de prueba del Catálogo de Clientes (inserción idempotente: no duplica si ya existen)
+INSERT INTO clientes (cliente, proyecto, lugar_carga, direccion_carga, lugar_descarga, direccion_descarga)
+SELECT v.cliente, v.proyecto, v.lugar_carga, v.direccion_carga, v.lugar_descarga, v.direccion_descarga
+FROM (VALUES
+    ('IEPSA', 'SEP CURRICULARES', 'Puebla', 'C. E 6, Parque Industrial Puebla 2000, 72225 Heroica Puebla de Zaragoza, Pue.', 'Tlaxcala', 'Insurgentes N°. 4, Localidad Santa Ursula Zimatepec, C.P. 90450, Yauhquemehcan, Tlax'),
+    ('IEPSA', 'SEP CURRICULARES', 'Puebla', 'C. E 6, Parque Industrial Puebla 2000, 72225 Heroica Puebla de Zaragoza, Pue.', 'Guerrero', 'Blvd. Vicente Guerrero 3, Barrio San Diego, 41001 Chilpancingo de los Bravo, Gro.'),
+    ('IEPSA', 'SEP CURRICULARES', 'Puebla', 'C. E 6, Parque Industrial Puebla 2000, 72225 Heroica Puebla de Zaragoza, Pue.', 'Colima', 'Ines Ramirez Cobian 232 Esc. con Nicolas Carbajal Flores Col. Alfredo V. Bonfil, Villa de Alvarez, C.P. 28979, Colima. (Antigua Bodega CONASUPO)'),
+    ('Talleres Gráficos de México', 'SECRETARIA DE MUJERES', 'Felipe Pescador', 'Eje 2 Norte, Av. Canal del Nte. 80-#16, Felipe Pescador, Cuauhtémoc, 06280 Ciudad de México, CDMX', 'Chiapas', 'Avenida Quetzales, manzana 4, lote 51 s/n, colonia Los Pájaros, C.P. 29096, Tuxtla Gutiérrez, Chiapas.'),
+    ('Talleres Gráficos de México', 'SECRETARIA DE MUJERES', 'Felipe Pescador', 'Eje 2 Norte, Av. Canal del Nte. 80-#16, Felipe Pescador, Cuauhtémoc, 06280 Ciudad de México, CDMX', 'Tabasco', 'Calle Abelardo Reyes 201-B, fraccionamiento Arboledas, colonia Centro, C.P. 86000, Tabasco.'),
+    ('Talleres Gráficos de México', 'SECRETARIA DE MUJERES', 'Felipe Pescador', 'Eje 2 Norte, Av. Canal del Nte. 80-#16, Felipe Pescador, Cuauhtémoc, 06280 Ciudad de México, CDMX', 'Tamaulipas', 'Calle Corona núm. 210, Col. Hidalgo, C.P. 88160, Nuevo Laredo, Tamaulipas.')
+) AS v(cliente, proyecto, lugar_carga, direccion_carga, lugar_descarga, direccion_descarga)
+WHERE NOT EXISTS (
+    SELECT 1 FROM clientes c
+    WHERE LOWER(TRIM(c.cliente)) = LOWER(TRIM(v.cliente))
+      AND LOWER(TRIM(c.proyecto)) = LOWER(TRIM(v.proyecto))
+      AND LOWER(TRIM(c.lugar_carga)) = LOWER(TRIM(v.lugar_carga))
+      AND LOWER(TRIM(c.lugar_descarga)) = LOWER(TRIM(v.lugar_descarga))
+);
+

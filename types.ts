@@ -220,3 +220,17 @@ export interface Unit {
     current_odometer?: number;
     expected_yield?: number;
 }
+
+export interface ClientRoute {
+    id: string;
+    created_at?: string;
+    cliente: string;
+    proyecto: string;
+    lugar_carga: string;
+    direccion_carga: string;
+    lugar_descarga: string;
+    direccion_descarga: string;
+    maps_carga?: string;
+    maps_descarga?: string;
+    contacto_descarga?: string;
+}

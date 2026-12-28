@@ -2,7 +2,7 @@ import * as XLSX from 'xlsx';
 import ExcelJS from 'exceljs';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { Trip, Unit, Operator, ExpenseRecord, TripStatus } from './types';
+import { Trip, Unit, Operator, ExpenseRecord, TripStatus, ClientRoute } from './types';
 import { formatFullDateTime, buildFullTripEventLog, getStageFormattedDate } from './utils';
 
 // Utilidad para formatear fechas en nombres de archivo (AAAAMMDD_HHMM)
@@ -2101,5 +2101,292 @@ export const exportTripAssignmentPDF = (
   const safeCode = (trip.code || trip.id || 'Viaje').replace(/[^a-zA-Z0-9_-]/g, '_');
   doc.save(`Asignacion_Viaje_${safeCode}_${getFormattedTimestamp()}.pdf`);
 };
+
+// ==========================================
+// MÓDULO CLIENTES: DATOS DE PRUEBA + IMPORTAR / EXPORTAR EXCEL Y CSV
+// ==========================================
+export const CLIENT_CATALOG_COLUMNS = [
+  'CLIENTE',
+  'PROYECTO',
+  'LUGAR CARGA',
+  'DIRECCION CARGA',
+  'LUGAR DESCARGA',
+  'DIRECCION DESCARGA'
+] as const;
+
+export const SAMPLE_CLIENT_ROUTES: Omit<ClientRoute, 'id'>[] = [
+  {
+    cliente: 'IEPSA',
+    proyecto: 'SEP CURRICULARES',
+    lugar_carga: 'Puebla',
+    direccion_carga: 'C. E 6, Parque Industrial Puebla 2000, 72225 Heroica Puebla de Zaragoza, Pue.',
+    lugar_descarga: 'Tlaxcala',
+    direccion_descarga: 'Insurgentes N°. 4, Localidad Santa Ursula Zimatepec, C.P. 90450, Yauhquemehcan, Tlax',
+    maps_carga: '',
+    maps_descarga: '',
+    contacto_descarga: ''
+  },
+  {
+    cliente: 'IEPSA',
+    proyecto: 'SEP CURRICULARES',
+    lugar_carga: 'Puebla',
+    direccion_carga: 'C. E 6, Parque Industrial Puebla 2000, 72225 Heroica Puebla de Zaragoza, Pue.',
+    lugar_descarga: 'Guerrero',
+    direccion_descarga: 'Blvd. Vicente Guerrero 3, Barrio San Diego, 41001 Chilpancingo de los Bravo, Gro.',
+    maps_carga: '',
+    maps_descarga: '',
+    contacto_descarga: ''
+  },
+  {
+    cliente: 'IEPSA',
+    proyecto: 'SEP CURRICULARES',
+    lugar_carga: 'Puebla',
+    direccion_carga: 'C. E 6, Parque Industrial Puebla 2000, 72225 Heroica Puebla de Zaragoza, Pue.',
+    lugar_descarga: 'Colima',
+    direccion_descarga: 'Ines Ramirez Cobian 232 Esc. con Nicolas Carbajal Flores Col. Alfredo V. Bonfil, Villa de Alvarez, C.P. 28979, Colima. (Antigua Bodega CONASUPO)',
+    maps_carga: '',
+    maps_descarga: '',
+    contacto_descarga: ''
+  },
+  {
+    cliente: 'Talleres Gráficos de México',
+    proyecto: 'SECRETARIA DE MUJERES',
+    lugar_carga: 'Felipe Pescador',
+    direccion_carga: 'Eje 2 Norte, Av. Canal del Nte. 80-#16, Felipe Pescador, Cuauhtémoc, 06280 Ciudad de México, CDMX',
+    lugar_descarga: 'Chiapas',
+    direccion_descarga: 'Avenida Quetzales, manzana 4, lote 51 s/n, colonia Los Pájaros, C.P. 29096, Tuxtla Gutiérrez, Chiapas.',
+    maps_carga: '',
+    maps_descarga: '',
+    contacto_descarga: ''
+  },
+  {
+    cliente: 'Talleres Gráficos de México',
+    proyecto: 'SECRETARIA DE MUJERES',
+    lugar_carga: 'Felipe Pescador',
+    direccion_carga: 'Eje 2 Norte, Av. Canal del Nte. 80-#16, Felipe Pescador, Cuauhtémoc, 06280 Ciudad de México, CDMX',
+    lugar_descarga: 'Tabasco',
+    direccion_descarga: 'Calle Abelardo Reyes 201-B, fraccionamiento Arboledas, colonia Centro, C.P. 86000, Tabasco.',
+    maps_carga: '',
+    maps_descarga: '',
+    contacto_descarga: ''
+  },
+  {
+    cliente: 'Talleres Gráficos de México',
+    proyecto: 'SECRETARIA DE MUJERES',
+    lugar_carga: 'Felipe Pescador',
+    direccion_carga: 'Eje 2 Norte, Av. Canal del Nte. 80-#16, Felipe Pescador, Cuauhtémoc, 06280 Ciudad de México, CDMX',
+    lugar_descarga: 'Tamaulipas',
+    direccion_descarga: 'Calle Corona núm. 210, Col. Hidalgo, C.P. 88160, Nuevo Laredo, Tamaulipas.',
+    maps_carga: '',
+    maps_descarga: '',
+    contacto_descarga: ''
+  }
+];
+
+const downloadClientsWorkbook = async (
+  rows: Omit<ClientRoute, 'id'>[],
+  fileName: string
+) => {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Catalogo_Clientes', {
+    views: [{ state: 'frozen', ySplit: 1 }]
+  });
+
+  ws.columns = [
+    { header: 'CLIENTE', key: 'cliente', width: 30 },
+    { header: 'PROYECTO', key: 'proyecto', width: 26 },
+    { header: 'LUGAR CARGA', key: 'lugar_carga', width: 22 },
+    { header: 'DIRECCION CARGA', key: 'direccion_carga', width: 52 },
+    { header: 'LUGAR DESCARGA', key: 'lugar_descarga', width: 22 },
+    { header: 'DIRECCION DESCARGA', key: 'direccion_descarga', width: 56 }
+  ];
+
+  // Estilo de encabezado corporativo
+  const headerRow = ws.getRow(1);
+  headerRow.height = 26;
+  headerRow.eachCell((cell) => {
+    cell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FF114E73' }
+    };
+    cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 10.5 };
+    cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+    cell.border = {
+      top: { style: 'thin', color: { argb: 'FF0F172A' } },
+      bottom: { style: 'medium', color: { argb: 'FF0F172A' } },
+      left: { style: 'thin', color: { argb: 'FF334155' } },
+      right: { style: 'thin', color: { argb: 'FF334155' } }
+    };
+  });
+
+  rows.forEach((r, idx) => {
+    const excelRow = ws.addRow({
+      cliente: (r.cliente || '').trim(),
+      proyecto: (r.proyecto || '').trim(),
+      lugar_carga: (r.lugar_carga || '').trim(),
+      direccion_carga: (r.direccion_carga || '').trim(),
+      lugar_descarga: (r.lugar_descarga || '').trim(),
+      direccion_descarga: (r.direccion_descarga || '').trim()
+    });
+    const isEven = idx % 2 === 1;
+    excelRow.eachCell((cell) => {
+      if (isEven) {
+        cell.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: 'FFF8FAFC' }
+        };
+      }
+      cell.font = { size: 10, color: { argb: 'FF0F172A' } };
+      cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+      cell.border = {
+        top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+        bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+        left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+        right: { style: 'thin', color: { argb: 'FFCBD5E1' } }
+      };
+    });
+  });
+
+  const buffer = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+};
+
+export const exportClientsCatalogExcel = async (clients: ClientRoute[]) => {
+  if (!clients || clients.length === 0) {
+    alert('No hay clientes registrados para exportar.');
+    return;
+  }
+  await downloadClientsWorkbook(
+    clients,
+    `TBS_Catalogo_Clientes_${getFormattedTimestamp()}.xlsx`
+  );
+};
+
+export const exportClientsTemplateExcel = async () => {
+  await downloadClientsWorkbook(
+    SAMPLE_CLIENT_ROUTES.slice(0, 2),
+    `TBS_Plantilla_Catalogo_Clientes.xlsx`
+  );
+};
+
+const normalizeHeaderKey = (key: string): string => {
+  return String(key || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, ' ')
+    .trim();
+};
+
+const decodeCsvArrayBuffer = (buffer: ArrayBuffer): string => {
+  const bytes = new Uint8Array(buffer);
+  // 1. Intentar UTF-8 estricto primero
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    // 2. Detectar si proviene de Excel en Mac (MacRoman: 0x8E=é, 0x87=á, 0x9C=ú, 0xA1=°, 0x97=ó, 0x92=í, 0x96=ñ, CR sin LF)
+    let macScore = 0;
+    let winScore = 0;
+    for (let i = 0; i < bytes.length; i++) {
+      const b = bytes[i];
+      if (b === 0x8e || b === 0x87 || b === 0x9c || b === 0x92 || b === 0x96 || b === 0x97) macScore += 2;
+      if (b === 0x0d && bytes[i + 1] !== 0x0a) macScore += 1;
+      if (b === 0xe1 || b === 0xe9 || b === 0xed || b === 0xf3 || b === 0xfa || b === 0xf1) winScore += 2;
+    }
+    if (macScore > winScore) {
+      try {
+        return new TextDecoder('macintosh').decode(bytes);
+      } catch {
+        // Fallback a windows-1252 si el navegador no soporta macintosh
+      }
+    }
+    return new TextDecoder('windows-1252').decode(bytes);
+  }
+};
+
+export const parseClientsImportFile = async (
+  file: File
+): Promise<{ rows: Omit<ClientRoute, 'id'>[]; skipped: number }> => {
+  const buffer = await file.arrayBuffer();
+  const isCsv = file.name.toLowerCase().endsWith('.csv');
+
+  let workbook: XLSX.WorkBook;
+  if (isCsv) {
+    const csvText = decodeCsvArrayBuffer(buffer);
+    workbook = XLSX.read(csvText, { type: 'string' });
+  } else {
+    workbook = XLSX.read(buffer, { type: 'array' });
+  }
+
+  const firstSheetName = workbook.SheetNames[0];
+  if (!firstSheetName) {
+    return { rows: [], skipped: 0 };
+  }
+
+  const sheet = workbook.Sheets[firstSheetName];
+  const rawObjects = XLSX.utils.sheet_to_json<Record<string, any>>(sheet, { defval: '' });
+
+  const parsedRows: Omit<ClientRoute, 'id'>[] = [];
+  let skipped = 0;
+
+  for (const raw of rawObjects) {
+    const normalizedMap: Record<string, string> = {};
+    Object.keys(raw).forEach((origKey) => {
+      const nk = normalizeHeaderKey(origKey);
+      normalizedMap[nk] = String(raw[origKey] ?? '').trim();
+    });
+
+    const getVal = (...candidates: string[]): string => {
+      for (const c of candidates) {
+        if (normalizedMap[c] !== undefined && normalizedMap[c] !== '') {
+          return normalizedMap[c];
+        }
+      }
+      return '';
+    };
+
+    const cliente = getVal('CLIENTE', 'NOMBRE CLIENTE', 'CLIENT');
+    const proyecto = getVal('PROYECTO', 'PROJECT');
+    const lugar_carga = getVal('LUGAR CARGA', 'LUGAR DE CARGA', 'ORIGEN', 'ORIGEN CARGA');
+    const direccion_carga = getVal('DIRECCION CARGA', 'DIRECCION DE CARGA', 'DIRECCION ORIGEN');
+    const lugar_descarga = getVal('LUGAR DESCARGA', 'LUGAR DE DESCARGA', 'DESTINO', 'LUGAR DESTINO');
+    const direccion_descarga = getVal('DIRECCION DESCARGA', 'DIRECCION DE DESCARGA', 'DIRECCION DESTINO');
+    const maps_carga = getVal('MAPS CARGA', 'LINK MAPS CARGA', 'GOOGLE MAPS CARGA');
+    const maps_descarga = getVal('MAPS DESCARGA', 'LINK MAPS DESCARGA', 'GOOGLE MAPS DESCARGA', 'MAPS DESTINO');
+    const contacto_descarga = getVal('CONTACTO', 'CONTACTO DESCARGA', 'INDICACIONES', 'TELEFONO');
+
+    if (!cliente) {
+      skipped++;
+      continue;
+    }
+
+    parsedRows.push({
+      cliente,
+      proyecto,
+      lugar_carga,
+      direccion_carga,
+      lugar_descarga,
+      direccion_descarga,
+      maps_carga,
+      maps_descarga,
+      contacto_descarga
+    });
+  }
+
+  return { rows: parsedRows, skipped };
+};
+
 
 
